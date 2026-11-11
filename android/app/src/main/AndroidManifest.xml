@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <application
         android:name=".App"
         android:allowBackup="false"
@@ -30,6 +33,6 @@
                 <data android:scheme="sentinel" android:host="enrol" />
             </intent-filter>
         </activity>
-        <service android:name=".core.LinkService" android:exported="false" android:foregroundServiceType="remoteMessaging" />
+        <service android:name=".core.LinkService" android:exported="false" android:foregroundServiceType="remoteMessaging|location" />
     </application>
 </manifest>

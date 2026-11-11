@@ -25,14 +25,17 @@ class LinkService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Notify.channels(this)
-        val n = Notification.Builder(this, Notify.LINK).setSmallIcon(R.drawable.ic_stat).setContentTitle("Sentinel is connected")
-            .setContentText("Secure link to your organisation is active").setOngoing(true).setContentIntent(Notify.open(this)).build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING) else startForeground(1, n)
+        val sharing = (intent?.getBooleanExtra("sharing", false) ?: Loc.running.value) && (Loc.demo.value || Loc.hasPermission(this))
+        val n = Notification.Builder(this, Notify.LINK).setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(if (sharing) (if (Loc.demo.value) "Sharing a simulated position with command" else "Sharing your position with command") else "Sentinel is connected")
+            .setContentText(if (sharing) "Open Sentinel to stop sharing" else "Secure link to your organisation is active").setOngoing(true).setContentIntent(Notify.open(this)).build()
+        val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING or (if (sharing && !Loc.demo.value) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
+        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, type) else startForeground(1, n)
         return START_STICKY
     }
 
     companion object {
-        fun start(ctx: Context) = runCatching { ctx.startForegroundService(Intent(ctx, LinkService::class.java)) }
+        fun start(ctx: Context, sharing: Boolean = Loc.running.value) = runCatching { ctx.startForegroundService(Intent(ctx, LinkService::class.java).putExtra("sharing", sharing)) }
         fun stop(ctx: Context) = runCatching { ctx.stopService(Intent(ctx, LinkService::class.java)) }
     }
 }

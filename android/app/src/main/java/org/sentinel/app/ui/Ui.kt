@@ -118,7 +118,7 @@ fun Enrol() {
 
 // ---- Main shell -------------------------------------------------------------------------------
 private data class TabDef(val title: String, val icon: ImageVector)
-private val tabs = listOf(TabDef("Messages", Icons.Outlined.Forum), TabDef("Team", Icons.Outlined.Groups), TabDef("Safety", Icons.Outlined.HealthAndSafety), TabDef("Device", Icons.Outlined.Security))
+private val tabs = listOf(TabDef("Messages", Icons.Outlined.Forum), TabDef("Team", Icons.Outlined.Groups), TabDef("Map", Icons.Outlined.Map), TabDef("Safety", Icons.Outlined.HealthAndSafety), TabDef("Device", Icons.Outlined.Security))
 
 @Composable
 fun Main() {
@@ -135,12 +135,12 @@ fun Main() {
             Spacer(Modifier.width(7.dp))
             Label(if (connected) "Secure link" else "Offline", if (connected) Accent else Amber)
         }
-        if (activeSos != null) Row(Modifier.fillMaxWidth().background(Alert).clickable { tab = 2 }.padding(horizontal = 22.dp, vertical = 10.dp)) {
+        if (activeSos != null) Row(Modifier.fillMaxWidth().background(Alert).clickable { tab = 3 }.padding(horizontal = 22.dp, vertical = 10.dp)) {
             Text("SOS ACTIVE  ·  ${activeSos!!.optString("status").uppercase()}", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, letterSpacing = 1.sp)
         }
         if (status.isNotEmpty()) Text(status, color = Amber, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().background(Surface1).padding(horizontal = 22.dp, vertical = 9.dp))
         Box(Modifier.weight(1f)) {
-            when (tab) { 0 -> Conversations { conv = it }; 1 -> Team { conv = it }; 2 -> Safety(); else -> Device() }
+            when (tab) { 0 -> Conversations { conv = it }; 1 -> Team { conv = it }; 2 -> TeamMap(); 3 -> Safety(); else -> Device() }
         }
         HorizontalDivider(color = Line)
         Row(Modifier.fillMaxWidth().background(Bg).navigationBarsPadding().padding(vertical = 8.dp)) {
@@ -331,7 +331,7 @@ fun Safety() {
             }
             if (active != null) { Spacer(Modifier.height(10.dp)); TextButton({ Engine.cancelSos() }) { Text("I am safe, cancel alert", color = Ink) } }
             Spacer(Modifier.height(8.dp))
-            Text("Not in this build: your position is not attached to the alert yet. Location sharing is the next module.", color = Dim, fontSize = 12.sp, lineHeight = 17.sp)
+            Text("An SOS sends your last known position if location access is granted, and opens a position share to command until the alert is resolved.", color = Dim, fontSize = 12.sp, lineHeight = 17.sp)
         }
         Card {
             Label("Duty status")

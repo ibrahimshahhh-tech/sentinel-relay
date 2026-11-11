@@ -76,6 +76,8 @@ object Engine {
     val me = mutableStateOf<JSONObject?>(null)
     val directory = mutableStateOf<List<JSONObject>>(emptyList())
     val groups = mutableStateOf<List<JSONObject>>(emptyList())
+    val team = mutableStateOf<List<JSONObject>>(emptyList())
+    val fences = mutableStateOf<List<JSONObject>>(emptyList())
 
     var db: Db? = null
     private var store: Store? = null
@@ -90,6 +92,12 @@ object Engine {
     val pid: String get() = prefs.getString("pid", "") ?: ""
     private val deviceId get() = prefs.getString("deviceId", "") ?: ""
     private val baseUrl get() = prefs.getString("baseUrl", "") ?: ""
+    val tileUrl: String get() = "$baseUrl/tiles/{z}/{x}/{y}.png"
+
+    /** HTTP client for map tiles: same pinned authority, session token attached per request. */
+    fun tileClient(): OkHttpClient? = http?.newBuilder()?.addInterceptor { chain ->
+        chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer ${token ?: ""}").build())
+    }?.build()
     private fun bump() { tick.intValue++ }
     private fun addr(p: String) = SignalProtocolAddress(p, 1)
     private val self get() = addr(pid)
@@ -265,7 +273,35 @@ object Engine {
         sos.value = m.optJSONObject("sos")
         directory.value = call("GET", "/v1/directory").getJSONArray("personnel").let { a -> List(a.length()) { a.getJSONObject(it) } }
         groups.value = call("GET", "/v1/groups").getJSONArray("groups").let { a -> List(a.length()) { a.getJSONObject(it) } }
+        runCatching { loadTeamNow() }
+        // A share that is still active at the relay (app restarted) resumes with its indicator.
+        val share = m.optJSONObject("share")
+        if (share != null && share.optString("reason") != "sos" && !Loc.running.value) Loc.start(app, share.optInt("interval_sec", 30), prefs.getBoolean("demoLoc", false))
+        if (share == null && Loc.running.value) Loc.stop(app)
         bump()
+    }
+    private fun loadTeamNow() {
+        val r = call("GET", "/v1/team/locations")
+        team.value = r.getJSONArray("locations").let { a -> List(a.length()) { a.getJSONObject(it) } }
+        fences.value = r.getJSONArray("geofences").let { a -> List(a.length()) { a.getJSONObject(it) } }
+    }
+    fun loadTeam() = runOn { loadTeamNow() }
+
+    fun startShare(durationSec: Int, intervalSec: Int, demo: Boolean) = io.execute {
+        onWorker.set(true)
+        try {
+            call("POST", "/v1/location/share", JSONObject().put("durationSec", durationSec).put("intervalSec", intervalSec).put("reason", "manual"))
+            prefs.edit().putBoolean("demoLoc", demo).apply()
+            Loc.start(app, intervalSec, demo)
+            refresh()
+        } catch (e: Exception) { status.value = "Could not start sharing: " + ((e as? ApiException)?.code ?: "offline") }
+    }
+    fun stopShare() = io.execute { onWorker.set(true); Loc.stop(app); runCatching { call("POST", "/v1/location/stop") }; refresh() }
+
+    fun postPoints(points: JSONArray, done: (ok: Boolean, shareGone: Boolean) -> Unit) = io.execute {
+        onWorker.set(true)
+        try { call("POST", "/v1/location/batch", JSONObject().put("points", points)); done(true, false) }
+        catch (e: Exception) { done(false, (e as? ApiException)?.code == "no_active_share") }
     }
     private var onWorker = ThreadLocal<Boolean>()
     private fun runOn(f: () -> Unit) {
@@ -316,6 +352,9 @@ object Engine {
                 else -> "Security notice: ${m.optString("alert")}" }, m.optLong("ts", System.currentTimeMillis()), false, 2, "priority"), openConv != "sys:security"); bump() }
             "sos" -> { val who = m.optString("callsign"); db?.addMsg(Msg("sos-${m.optString("id")}-${m.optString("status")}-${m.optInt("level")}", "sys:security", "Emergency",
                 (if (m.optBoolean("simulated")) "[SIMULATED] " else "") + "$who: ${if (m.optString("sosKind") == "duress") "DURESS" else "SOS"} ${m.optString("status")}", System.currentTimeMillis(), false, 2, "flash"), true); bump(); if (m.optString("status") == "active") Notify.incoming(app, true, emergency = true) }
+            "location" -> { val p = m.optString("pid"); val cur = team.value.firstOrNull { it.optString("pid") == p }
+                if (cur == null) loadTeam() else { for (k in listOf("lat", "lon", "ts", "simulated", "sos", "hdg", "spd")) cur.put(k, m.opt(k)); cur.put("live", true); team.value = team.value.toList(); bump() } }
+            "geofence" -> { db?.addMsg(Msg(UUID.randomUUID().toString(), "sys:security", "Geofence", (if (m.optBoolean("simulated")) "[SIMULATED] " else "") + "You ${m.optString("transition")} ${m.optString("name")}.", System.currentTimeMillis(), false, 2, "priority"), true); bump() }
             "sos_ack" -> { status.value = "Command acknowledged your SOS"; refresh() }
             "sos_resolved" -> { status.value = ""; refresh() }
         }
@@ -472,7 +511,12 @@ object Engine {
         onWorker.set(true)
         try { call("POST", path, body); refresh(); then() } catch (e: Exception) { status.value = "Action failed: " + ((e as? ApiException)?.code ?: "offline") }
     }
-    fun raiseSos(kind: String) = action("/v1/sos", JSONObject().put("kind", kind))
+    fun raiseSos(kind: String) {
+        val b = JSONObject().put("kind", kind)
+        // Position is attached only if the user has already granted location access.
+        Loc.lastKnown(app)?.let { b.put("lat", it.latitude).put("lon", it.longitude); if (Loc.demo.value) b.put("sim", true) }
+        action("/v1/sos", b)
+    }
     fun cancelSos() { val id = sos.value?.optString("id") ?: return; action("/v1/sos/$id/cancel") }
 
     // ---- Device posture ------------------------------------------------------------------------
@@ -501,12 +545,13 @@ object Engine {
         wiped = true
         runCatching { ws?.cancel() }
         ws = null; token = null; connected.value = false
+        Loc.stop(app)
         LinkService.stop(app)
         runCatching { db?.destroy() }
         db = null; store = null
         Keys.wipeDb(app); Keys.wipe(app)
         prefs.edit().clear().apply()
-        me.value = null; directory.value = emptyList(); groups.value = emptyList(); sos.value = null; verdict.value = null
+        me.value = null; team.value = emptyList(); fences.value = emptyList(); directory.value = emptyList(); groups.value = emptyList(); sos.value = null; verdict.value = null
         enrolled.value = false; status.value = reason; bump()
     }
 }
