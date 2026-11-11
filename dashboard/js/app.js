@@ -44,7 +44,7 @@ const NAV = [
 const ROLE_LABEL = { owner: 'Owner', security_officer: 'Security officer', dispatcher: 'Dispatcher', observer: 'Observer' };
 
 const Brand = () => html`<div class="brand">
-  <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--raise)"/><path d="M9 9h10.500a3.500 3.500 0 0 1 0 7H12.500a3.500 3.500 0 0 0 0 7H23" fill="none" stroke="var(--accent)" stroke-width="2.600" stroke-linecap="round"/></svg>
+  <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--raise)"/><path d="M23 9H12.5a3.5 3.5 0 0 0 0 7h7a3.5 3.5 0 0 1 0 7H9" fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round"/></svg>
   <div><b>Sentinel</b><span>Command</span></div>
 </div>`;
 
@@ -183,7 +183,9 @@ function Shell({ onSignedOut }) {
 
   const ov = useLive(() => get('/overview'), ['sos', 'incident', 'device', 'presence', 'share', 'demo']);
   useEffect(() => { const t = setInterval(ov.reload, 30000); return () => clearInterval(t); }, []);
-  const sos = useLive(() => get('/sos'), ['sos', 'sos_escalated', 'location']);
+  const sos = useLive(() => get('/sos'), ['sos', 'sos_escalated']);
+  // Keeps the last known position of an active alert fresh without reloading on every fix.
+  useEffect(() => { const t = setInterval(sos.reload, 10000); return () => clearInterval(t); }, []);
   const counts = ov.data ?? {};
 
   const flat = NAV.flatMap((g) => g.items);

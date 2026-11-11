@@ -234,5 +234,5 @@ export const coord = (lat, lon) => (lat == null || lon == null ? 'No position' :
 export function detailText(d) {
   if (!d || typeof d !== 'object') return '';
   return Object.entries(d).filter(([, v]) => v !== null && v !== '' && !(Array.isArray(v) && v.length === 0))
-    .map(([k, v]) => `${words(k)}: ${Array.isArray(v) ? v.join(', ') : typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(5) : String(v)}`).join('  ·  ');
+    .map(([k, v]) => `${words(k)}: ${Array.isArray(v) ? v.join(', ') : typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(5) : String(v)}`).join('; ');
 }

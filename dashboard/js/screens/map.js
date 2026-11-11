@@ -33,7 +33,7 @@ const FIX_LABEL = { live: 'Live', delayed: 'Signal delayed', last: 'Last known' 
 function markerEl(onClick) {
   const el = document.createElement('div');
   el.className = 'mk';
-  el.innerHTML = '<i class="mk-pulse"></i><i class="mk-hdg"></i><i class="mk-dot"></i><div class="mk-label"><b></b><span class="mk-sim">SIM</span><small></small></div>';
+  el.innerHTML = '<i class="mk-pulse"></i><i class="mk-hdg"></i><i class="mk-dot"></i><div class="mk-label"><b></b><span class="mk-simtag">SIM</span><small></small></div>';
   el.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
   return el;
 }
@@ -137,7 +137,7 @@ export function LiveMap({ route }) {
       m.setLngLat([l.lon, l.lat]);
       const el = m.getElement();
       const st = fixState(l, now);
-      el.className = `mk mk-${l.simulated ? 'sim' : 'real'} mk-${st}${l.sos ? ' mk-sos' : ''}${l.pid === selected ? ' mk-selected' : ''}${l.hdg == null ? ' mk-nohdg' : ''}`;
+      el.className = `maplibregl-marker maplibregl-marker-anchor-center mk mk-${l.simulated ? 'sim' : 'real'} mk-${st}${l.sos ? ' mk-sos' : ''}${l.pid === selected ? ' mk-selected' : ''}${l.hdg == null ? ' mk-nohdg' : ''}`;
       el.style.zIndex = l.sos ? 5 : l.pid === selected ? 4 : st === 'live' ? 3 : 1;
       el.querySelector('.mk-hdg').style.transform = `rotate(${l.hdg ?? 0}deg)`;
       el.querySelector('b').textContent = l.callsign;
@@ -161,7 +161,7 @@ export function LiveMap({ route }) {
         m = new window.maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([g.lon, g.lat]).addTo(map);
         fenceLabels.current.set(g.id, m);
       }
-      m.getElement().className = `fence-label fence-${g.kind}`;
+      m.getElement().className = `maplibregl-marker maplibregl-marker-anchor-bottom fence-label fence-${g.kind}`;
       m.getElement().textContent = g.name;
       m.setLngLat([g.lon, g.lat + g.radius_m / 111320]);
     }

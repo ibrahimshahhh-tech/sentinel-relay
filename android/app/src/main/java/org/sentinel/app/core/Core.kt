@@ -124,6 +124,13 @@ object Keys {
         return pass
     }
 
+    /** Removes the encrypted database and its wrapped passphrase. */
+    fun wipeDb(ctx: Context) {
+        val f = ctx.getDatabasePath("sentinel.db")
+        for (x in listOf("", "-wal", "-shm", "-journal")) File(f.path + x).delete()
+        ctx.getSharedPreferences("sentinel_boot", Context.MODE_PRIVATE).edit().remove("dbk").apply()
+    }
+
     fun wipe(ctx: Context) {
         val store = ks()
         for (a in listOf(AUTH, WRAP)) runCatching { store.deleteEntry(a) }
