@@ -1,0 +1,18 @@
+{
+  "name": "sentinel-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "pki": "bash scripts/setup-pki.sh",
+    "start": "node src/server.ts",
+    "sim": "node src/sim/run.ts",
+    "test": "node --test --test-concurrency=1 \"test/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@signalapp/libsignal-client": "0.107.0",
+    "ws": "^8.18.0"
+  }
+}

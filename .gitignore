@@ -1,0 +1,10 @@
+node_modules/
+backend/data/
+*.log
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.kotlin/
+.DS_Store
+redteam/out/tmp/
