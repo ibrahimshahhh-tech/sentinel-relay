@@ -111,8 +111,12 @@ export function openStream() {
   es.onopen = () => setStream('live');
   es.onerror = () => {
     setStream('reconnecting');
-    // EventSource retries by itself. If the session is gone, /me tells us.
-    get('/me').catch(() => {});
+    // EventSource retries by itself unless the browser gave up on the connection,
+    // in which case it is reopened here. If the session is gone, /me tells us.
+    const dead = es?.readyState === EventSource.CLOSED;
+    get('/me').then(() => { if (dead && session.me) setTimeout(openStream, 2000); }).catch((e) => {
+      if (dead && session.me && e.status !== 401) setTimeout(openStream, 5000);
+    });
   };
   for (const type of STREAM_EVENTS) {
     es.addEventListener(type, (ev) => {

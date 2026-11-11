@@ -51,6 +51,8 @@ export function incident(
       orgId, kind, pid ?? '', deviceId ?? '', now() - opts.dedupeMs);
     if (recent) return null;
   }
+  // Anything about a simulated person is simulated, whether or not the caller said so.
+  if (pid && !opts.simulated && one<{ simulated: number }>(ctx.db, 'SELECT simulated FROM personnel WHERE pid=?', pid)?.simulated) opts = { ...opts, simulated: true };
   const id = randomId(8);
   const ts = now();
   run(ctx.db, 'INSERT INTO incidents (id,org_id,kind,severity,pid,device_id,detail,ts,simulated) VALUES (?,?,?,?,?,?,?,?,?)',

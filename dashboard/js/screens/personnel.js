@@ -133,7 +133,7 @@ export function Personnel() {
                 <td class="right actions">
                   <${Button} small icon="key" disabled=${!allow || p.status !== 'active'} title=${p.status !== 'active' ? 'Reactivate before issuing a token' : p.device ? 'Issue a recovery token that replaces the current device' : 'Issue an enrolment token'}
                     onClick=${() => issue(p)}>${p.device ? 'Recover device' : 'Enrol'}<//>
-                  <${Button} small icon="edit" disabled=${!allow} onClick=${() => setEditing(p)}>Edit<//>
+                  <${Button} small icon="edit" title="Edit role and title" disabled=${!allow} onClick=${() => setEditing(p)}>Edit<//>
                   ${p.status === 'active'
                     ? html`<${Button} small disabled=${!allow} onClick=${() => setSuspending(p)}>Suspend<//>`
                     : html`<${Button} small disabled=${!allow} onClick=${() => setStatus(p, 'active')}>Reactivate<//>`}

@@ -175,6 +175,8 @@ function Shell({ onSignedOut }) {
   const [present, setPresent] = useState(() => { try { return localStorage.getItem('sentinel.present') === '1'; } catch { return false; } });
   const [streamState, setStreamState] = useState(stream.state);
   useBus('stream_state', setStreamState);
+  // The stream can open between first render and the subscription above.
+  useEffect(() => { setStreamState(stream.state); }, []);
   useBus('present', (v) => setPresent(v));
   useEffect(() => {
     document.documentElement.classList.toggle('present', present);
@@ -219,7 +221,7 @@ function Shell({ onSignedOut }) {
       </div>
       <div class="rail-foot">
         <div class=${`link-state link-${streamState}`} title="State of the live event stream from the relay">
-          <i></i>${streamState === 'live' ? 'Live updates on' : streamState === 'idle' ? 'Stream closed' : 'Reconnecting to relay'}
+          <i></i>${streamState === 'live' ? 'Live updates on' : streamState === 'idle' ? 'Stream closed' : streamState === 'connecting' ? 'Connecting to relay' : 'Reconnecting to relay'}
         </div>
         ${!present && html`<div class="rail-user">
           <div><b>${me.admin.display}</b><span>${ROLE_LABEL[me.admin.role] ?? me.admin.role}</span></div>

@@ -27,17 +27,21 @@ only by the owner, never committed). Phone and laptop must be on the same networ
 | Offline queue to the phone | 4 messages held while the phone slept |
 | Simulated personnel | 8 clients enrolled and online through the real device API |
 
+| Phone decrypts and displays E2EE messages from simulated personnel | Screenshot `~/Screenshots/sentinel/phone-messages.png`; relay shows receipts returned by the phone |
+| Phone device security screen | Screenshot `~/Screenshots/sentinel/phone-chat-2.png` |
+| Command dashboard, live map with simulated patrol on the live relay | Screenshot `~/Screenshots/sentinel/live-map.png`; other screens were checked by the build agent against an isolated relay (`dashboard-*.png`) |
+
 ## Built but not yet verified on the device screen
-Messages list, chat, team directory, safety tab (SOS, duty status), device security tab,
-security code comparison, sign out and wipe. The code compiles and is installed; each
-needs a screenshot check before it is shown.
+Team directory, safety tab (SOS, duty status), group chat, security code comparison,
+notifications while the app is closed, sign out and wipe. Installed; each needs a
+screenshot check before it is shown. Dashboard items not exercised: audit paging, token
+expiry state, personnel search, re-enabling a disabled administrator (no endpoint).
 
 ## Not built yet
 
 | Feature | Note |
 |---|---|
 | iOS app | Cannot be built on this machine (no Xcode). Android only. |
-| Background delivery and notifications | Messages arrive only while the app is open. Needs a foreground service. Push previews therefore do not exist yet. |
 | Location on the phone: live sharing, team map, route history, demo GPS replay | Relay side is done and tested; phone side not started. |
 | App lock, biometric unlock, duress PIN | Not started. |
 | QR scan for enrolment and for contact verification | Enrolment is by link; verification is by comparing the security code on screen. |
@@ -45,8 +49,7 @@ needs a screenshot check before it is shown.
 | Message expiry timers, low-bandwidth mode | Expiry field exists in the protocol; not enforced in the phone app. |
 | Creating groups and managing contacts from the phone | Contact request works from the Team tab; group creation is dashboard or API only. |
 | Emergency contact selection on the phone | API exists; no screen. |
-| Red team suite and scorecard | Not started. No security score exists, and none should be quoted. |
-| Command dashboard | In progress, not yet reviewed. |
+| Red team suite and scorecard | Not built. An independent agent was started for it and was stopped by the AI provider's cyber safeguards before producing anything. No security score exists, and none should be quoted. The dashboard Security screen shows an empty state. |
 | Device compatibility matrix | One physical device so far. Emulator runs on other API levels not done. |
 | Play Integrity | Needs a Play Console project. Key attestation is used instead. |
 | Sealed sender, multi-device, admin two-factor login | Not implemented. |

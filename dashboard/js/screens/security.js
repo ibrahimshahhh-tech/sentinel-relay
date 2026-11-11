@@ -22,6 +22,7 @@ const OUTCOME = {
 const RESULT_TONE = { pass: 'ok', fail: 'alert', error: 'warn', skipped: 'neutral' };
 const RESULT_LABEL = { pass: 'Blocked', fail: 'Attack succeeded', error: 'Test error', skipped: 'Skipped' };
 const STATUS_TONE = { open: 'alert', fixed: 'ok', accepted: 'warn' };
+const when = (v) => { const t = typeof v === 'number' ? v : Date.parse(v); return Number.isFinite(t) ? fmtDate(t) : String(v); };
 
 function Feed() {
   const [, bump] = useState(0);
@@ -67,7 +68,7 @@ function Finding({ f }) {
       ${f.fix && html`<div><dt>Fix applied</dt><dd>${f.fix}</dd></div>`}
       ${f.testCase && html`<div><dt>Test case</dt><dd class="mono">${f.testCase}</dd></div>`}
       ${f.discovered && html`<div><dt>Discovered</dt><dd>${f.discovered}</dd></div>`}
-      ${f.retest && html`<div><dt>Retest</dt><dd>${RESULT_LABEL[f.retest.result] ?? f.retest.result ?? 'Not retested'}${f.retest.at ? `, ${typeof f.retest.at === 'number' ? fmtDate(f.retest.at) : f.retest.at}` : ''}</dd></div>`}
+      ${f.retest && html`<div><dt>Retest</dt><dd>${RESULT_LABEL[f.retest.result] ?? f.retest.result ?? 'Not retested'}${f.retest.at ? `, ${when(f.retest.at)}` : ''}</dd></div>`}
     </dl>`}
   </li>`;
 }
@@ -125,7 +126,7 @@ export function Security() {
           <div class="score-main">
             <span>Posture</span>
             <b>${s.posture ?? 'Not stated'}</b>
-            <small>${d.generatedAt ? `Generated ${typeof d.generatedAt === 'number' ? fmtDate(d.generatedAt) : d.generatedAt}` : 'Generation time not recorded'}${d.target ? `, target ${d.target}` : ''}</small>
+            <small>${d.generatedAt ? `Generated ${when(d.generatedAt)}` : 'Generation time not recorded'}${d.target ? `, target ${d.target}` : ''}</small>
           </div>
           <div><span>Score</span><b>${s.score ?? 'n/a'}</b><small>as computed by the suite</small></div>
           <div><span>Attacks blocked</span><b>${s.passed ?? n('pass')}<i> of ${s.total ?? tests.length}</i></b><small>${s.skipped ?? n('skipped')} skipped, ${s.errored ?? n('error')} errored</small></div>

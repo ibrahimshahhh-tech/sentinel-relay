@@ -59,7 +59,9 @@ const info = () => ({ lanUrl: `https://${lanHost()}:${PORT}`, caSha256: caFinger
 // Clients fetch map tiles from the relay, never from a third party, so a map viewport
 // is not disclosed outside the organisation. The relay fills its cache from the
 // upstream tile service on demand; cached areas keep working offline.
-const TILE_UPSTREAM = 'https://basemaps.cartocdn.com/dark_all';
+// OpenStreetMap standard tiles (256 px). Clients darken them with a raster style.
+// Attribution shown in the map: (c) OpenStreetMap contributors.
+const TILE_UPSTREAM = 'https://tile.openstreetmap.org';
 const tileDir = join(DATA, 'tiles');
 const tileInflight = new Map<string, Promise<Buffer | null>>();
 async function tile(z: number, x: number, y: number): Promise<Buffer | null> {
@@ -70,7 +72,7 @@ async function tile(z: number, x: number, y: number): Promise<Buffer | null> {
   if (!job) {
     job = (async () => {
       try {
-        const r = await fetch(`${TILE_UPSTREAM}/${z}/${x}/${y}@2x.png`, { signal: AbortSignal.timeout(8000), headers: { 'user-agent': 'sentinel-relay-demo' } });
+        const r = await fetch(`${TILE_UPSTREAM}/${z}/${x}/${y}.png`, { signal: AbortSignal.timeout(8000), headers: { 'user-agent': 'sentinel-relay-demo/0.1 (local demonstration, cached)' } });
         if (!r.ok) return null;
         const b = Buffer.from(await r.arrayBuffer());
         if (b.length < 8 || b.readUInt32BE(0) !== 0x89504e47) return null;

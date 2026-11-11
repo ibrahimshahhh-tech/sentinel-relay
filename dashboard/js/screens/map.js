@@ -87,16 +87,16 @@ export function LiveMap({ route }) {
       pitchWithRotate: false,
       style: {
         version: 8,
-        sources: { base: { type: 'raster', tiles: [`${location.origin}/tiles/{z}/{x}/{y}.png`], tileSize: 512, maxzoom: 19 } },
+        sources: { base: { type: 'raster', tiles: [`${location.origin}/tiles/{z}/{x}/{y}.png`], tileSize: 256, maxzoom: 19, attribution: '© OpenStreetMap contributors' } },
         layers: [
           { id: 'bg', type: 'background', paint: { 'background-color': '#0d1012' } },
-          { id: 'base', type: 'raster', source: 'base', paint: { 'raster-fade-duration': 150 } },
+          { id: 'base', type: 'raster', source: 'base', paint: { 'raster-fade-duration': 150, 'raster-saturation': -1, 'raster-brightness-min': 1, 'raster-brightness-max': 0.12, 'raster-contrast': 0.25 } },
         ],
       },
     });
     map.addControl(new gl.NavigationControl({ showCompass: false }), 'top-left');
     map.addControl(new gl.ScaleControl({ unit: 'metric' }), 'bottom-left');
-    map.addControl(new gl.AttributionControl({ compact: false, customAttribution: '© OpenStreetMap contributors © CARTO' }), 'bottom-right');
+    map.addControl(new gl.AttributionControl({ compact: false, customAttribution: '© OpenStreetMap contributors' }), 'bottom-right');
     map.touchZoomRotate.disableRotation();
     map.on('error', (e) => { if (e?.sourceId === 'base' || e?.error?.status === 404) setTileError(true); });
     map.on('load', () => {
