@@ -309,13 +309,13 @@ object Engine {
                 val s = store!!; val d = db!!
                 call("POST", "/v1/keys/replenish", JSONObject().put("preKeys", genPreKeys(s, d, 100)).put("kyberPreKeys", genKyber(s, s.identityKeyPair, 50, null, d)))
             }
-            "announcement" -> { db?.addMsg(Msg(m.getString("id"), "sys:command", "Command", "[${m.optString("priority").uppercase()}] ${m.optString("title")}\n${m.optString("body")}", m.optLong("ts"), false, 2, m.optString("priority", "routine")), openConv != "sys:command"); bump() }
+            "announcement" -> { db?.addMsg(Msg(m.getString("id"), "sys:command", "Command", "[${m.optString("priority").uppercase()}] ${m.optString("title")}\n${m.optString("body")}", m.optLong("ts"), false, 2, m.optString("priority", "routine")), openConv != "sys:command"); bump(); Notify.incoming(app, m.optString("priority") == "flash") }
             "security_alert" -> { db?.addMsg(Msg(UUID.randomUUID().toString(), "sys:security", "Security", when (m.optString("alert")) {
                 "new_network" -> "Sign-in from a new network address (${m.optString("ip")}). If this was not you, tell command."
                 "failed_logins" -> "${m.optInt("count")} failed sign-in attempts were made against this device identity."
                 else -> "Security notice: ${m.optString("alert")}" }, m.optLong("ts", System.currentTimeMillis()), false, 2, "priority"), openConv != "sys:security"); bump() }
             "sos" -> { val who = m.optString("callsign"); db?.addMsg(Msg("sos-${m.optString("id")}-${m.optString("status")}-${m.optInt("level")}", "sys:security", "Emergency",
-                (if (m.optBoolean("simulated")) "[SIMULATED] " else "") + "$who: ${if (m.optString("sosKind") == "duress") "DURESS" else "SOS"} ${m.optString("status")}", System.currentTimeMillis(), false, 2, "flash"), true); bump() }
+                (if (m.optBoolean("simulated")) "[SIMULATED] " else "") + "$who: ${if (m.optString("sosKind") == "duress") "DURESS" else "SOS"} ${m.optString("status")}", System.currentTimeMillis(), false, 2, "flash"), true); bump(); if (m.optString("status") == "active") Notify.incoming(app, true, emergency = true) }
             "sos_ack" -> { status.value = "Command acknowledged your SOS"; refresh() }
             "sos_resolved" -> { status.value = ""; refresh() }
         }
@@ -355,6 +355,7 @@ object Engine {
                 val conv = if (type == 7) "g:$group" else from
                 if (db?.addMsg(Msg(p.getString("id"), conv, from, p.optString("body"), p.optLong("ts"), false, 2, p.optString("pri", "routine")), openConv != conv) == true) {
                     bump()
+                    Notify.incoming(app, p.optString("pri") == "flash" || p.optString("pri") == "immediate")
                     runCatching { send1(from, payload("receipt").put("rcpt", JSONObject().put("ids", JSONArray().put(p.getString("id"))).put("type", if (openConv == conv && type != 7) "read" else "delivered")), UUID.randomUUID().toString()) }
                 }
             }
@@ -500,6 +501,7 @@ object Engine {
         wiped = true
         runCatching { ws?.cancel() }
         ws = null; token = null; connected.value = false
+        LinkService.stop(app)
         runCatching { db?.destroy() }
         db = null; store = null
         Keys.wipeDb(app); Keys.wipe(app)

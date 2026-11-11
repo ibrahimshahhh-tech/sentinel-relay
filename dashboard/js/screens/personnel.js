@@ -122,7 +122,7 @@ export function Personnel() {
             <tbody>
               ${rows.map((p) => html`<tr key=${p.pid} class=${p.status === 'suspended' ? 'dim' : ''}>
                 <td><b>${p.callsign}</b> ${p.simulated && html`<${SimTag} />`}<div class="sub mono">${p.pid}</div></td>
-                <td>${p.name}<div class="sub">${p.title || 'No title'}</div></td>
+                <td class="nowrap">${p.name}<div class="sub">${p.title || 'No title'}</div></td>
                 <td>${sentence(p.role)}</td>
                 <td>${p.units.length === 0 ? html`<span class="muted">None</span>` : p.units.map((u) => html`<span class="chip" key=${u.id}>${u.name}${u.role !== 'member' ? `, ${u.role}` : ''}</span>`)}</td>
                 <td>${p.device ? html`<${Dot} tone=${p.device.online ? 'ok' : 'muted'} label=${p.device.online ? 'Online' : `Seen ${ago(p.device.lastSeen)}`} /><div class="sub">${p.device.model ?? 'Unknown model'}</div>`
