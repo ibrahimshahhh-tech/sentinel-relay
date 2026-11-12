@@ -256,6 +256,7 @@ object Engine {
 
     // ---- Session lifecycle -----------------------------------------------------------------
     private fun start() {
+        if (prefs.getBoolean("duressPending", false)) sendDuress()
         try {
             refresh()
             reportPosture()
@@ -269,6 +270,13 @@ object Engine {
 
     fun refresh() = runOn {
         val m = call("GET", "/v1/me")
+        // An open duress alert is never shown on this phone: the person may be watched.
+        // Command sees it; the screen shows no banner, no SOS state and no SOS share.
+        duressOpen = m.optJSONObject("sos")?.optString("kind") == "duress"
+        if (duressOpen) {
+            m.remove("sos")
+            if (m.optJSONObject("share")?.optString("reason") == "sos") m.remove("share")
+        }
         me.value = m
         sos.value = m.optJSONObject("sos")
         directory.value = call("GET", "/v1/directory").getJSONArray("personnel").let { a -> List(a.length()) { a.getJSONObject(it) } }
@@ -283,6 +291,7 @@ object Engine {
     private fun loadTeamNow() {
         val r = call("GET", "/v1/team/locations")
         team.value = r.getJSONArray("locations").let { a -> List(a.length()) { a.getJSONObject(it) } }
+            .onEach { if (duressOpen && it.optString("pid") == pid) { it.put("sos", false); it.put("live", false) } }
         fences.value = r.getJSONArray("geofences").let { a -> List(a.length()) { a.getJSONObject(it) } }
     }
     fun loadTeam() = runOn { loadTeamNow() }
@@ -517,6 +526,33 @@ object Engine {
         Loc.lastKnown(app)?.let { b.put("lat", it.latitude).put("lon", it.longitude); if (Loc.demo.value) b.put("sim", true) }
         action("/v1/sos", b)
     }
+    @Volatile private var duressOpen = false
+
+    /**
+     * Duress PIN entered. Sends the alert with no visible trace: no status line, no error,
+     * no banner. If the relay cannot be reached it keeps trying every 10 seconds, also after
+     * the app restarts, until the relay confirms it.
+     */
+    fun raiseDuress() {
+        prefs.edit().putBoolean("duressPending", true).commit()
+        sendDuress()
+    }
+    private fun sendDuress() {
+        io.execute {
+            onWorker.set(true)
+            if (wiped || !prefs.getBoolean("duressPending", false)) return@execute
+            val b = JSONObject().put("kind", "duress")
+            Loc.lastKnown(app)?.let { b.put("lat", it.latitude).put("lon", it.longitude); if (Loc.demo.value) b.put("sim", true) }
+            try {
+                call("POST", "/v1/sos", b)
+                prefs.edit().remove("duressPending").apply()
+                runCatching { refresh() }
+            } catch (e: Exception) {
+                io.schedule({ sendDuress() }, 10, TimeUnit.SECONDS)
+            }
+        }
+    }
+
     fun cancelSos() { val id = sos.value?.optString("id") ?: return; action("/v1/sos/$id/cancel") }
 
     // ---- Device posture ------------------------------------------------------------------------
@@ -531,7 +567,7 @@ object Engine {
         return JSONObject().put("rooted", rooted).put("debuggable", (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0)
             .put("debuggerAttached", Debug.isDebuggerConnected()).put("adbEnabled", adb).put("devOptions", dev).put("emulator", emulator)
             .put("deviceSecure", km.isDeviceSecure).put("hardwareBackedKeys", level != "software" && level != "unknown").put("strongBox", level == "strongbox")
-            .put("keyLevel", level).put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
+            .put("keyLevel", level).put("appLock", Lock.configured.value).put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH)
             .put("model", "${Build.MANUFACTURER} ${Build.MODEL}").put("appVersion", "0.1.0")
     }
     private fun reportPosture() { runCatching { verdict.value = call("POST", "/v1/device/posture", posture()).getJSONObject("verdict") } }
@@ -549,7 +585,7 @@ object Engine {
         LinkService.stop(app)
         runCatching { db?.destroy() }
         db = null; store = null
-        Keys.wipeDb(app); Keys.wipe(app)
+        Keys.wipeDb(app); Keys.wipe(app); Lock.reset(app)
         prefs.edit().clear().apply()
         me.value = null; team.value = emptyList(); fences.value = emptyList(); directory.value = emptyList(); groups.value = emptyList(); sos.value = null; verdict.value = null
         enrolled.value = false; status.value = reason; bump()

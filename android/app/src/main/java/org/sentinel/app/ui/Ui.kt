@@ -66,7 +66,11 @@ fun Root() {
     MaterialTheme(colorScheme = darkColorScheme(background = Bg, surface = Surface1, primary = Accent, onPrimary = Bg, onBackground = Ink, onSurface = Ink, error = Alert)) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             val enrolled by Engine.enrolled
-            AnimatedContent(enrolled, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "root") { if (it) Main() else Enrol() }
+            val locked by org.sentinel.app.core.Lock.locked
+            // 0 = enrolment, 1 = locked, 2 = app. When locked, the app's screens leave
+            // composition entirely, so nothing of them sits under the lock screen.
+            val screen = if (!enrolled) 0 else if (locked) 1 else 2
+            AnimatedContent(screen, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "root") { when (it) { 0 -> Enrol(); 1 -> LockScreen(); else -> Main() } }
         }
     }
 }
@@ -388,6 +392,7 @@ fun Device() {
             Fact("Relay link", if (connected) "TLS 1.3, pinned authority" else "Offline", if (connected) Ink else Amber)
             Fact("Screen lock", if (posture?.optBoolean("deviceSecure") == true) "Set" else "Not set", if (posture?.optBoolean("deviceSecure") == true) Ink else Alert)
         } }
+        item { AppLockCard() }
         item { Card {
             Label("Device check")
             Spacer(Modifier.height(8.dp))
