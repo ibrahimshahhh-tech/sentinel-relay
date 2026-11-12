@@ -9,7 +9,7 @@ import { Router, type Req, RAW } from './http.ts';
 import { one, all, run, tx } from './db.ts';
 import {
   type Ctx, audit, incident, adminEvent, pushDevice, pushPid, activeDevices, accessLog, revokeDevice,
-  canCommunicate, contactState, policyFor, isCommander,
+  canCommunicate, contactState, policyFor, isCommander, closeSessionSockets,
 } from './core.ts';
 import {
   now, b64, sha256hex, randomToken, randomId, HttpError, bad, forbidden, notFound, str, optStr, int, num,
@@ -391,6 +391,7 @@ export function deviceRoutes(ctx: Ctx): Router {
   r.post('/v1/logout', (req) => {
     const dev = auth(ctx, req);
     run(ctx.db, 'UPDATE sessions SET revoked_at=? WHERE token_hash=?', now(), dev.tokenHash);
+    closeSessionSockets(ctx, dev.id, (th) => th === dev.tokenHash, 4001, 'logged_out');
     accessLog(ctx, dev.id, dev.pid, req.ip, 'logout');
     return { ok: true };
   });
@@ -398,6 +399,7 @@ export function deviceRoutes(ctx: Ctx): Router {
   r.post('/v1/sessions/revoke-others', (req) => {
     const dev = auth(ctx, req);
     const n = run(ctx.db, 'UPDATE sessions SET revoked_at=? WHERE device_id=? AND token_hash<>? AND revoked_at IS NULL', now(), dev.id, dev.tokenHash).changes;
+    closeSessionSockets(ctx, dev.id, (th) => th !== dev.tokenHash, 4001, 'session_revoked');
     audit(ctx, dev.orgId, 'device', dev.pid, 'sessions.revoked_others', dev.id, { count: Number(n) });
     return { revoked: Number(n) };
   });

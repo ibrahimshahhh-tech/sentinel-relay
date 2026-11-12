@@ -154,6 +154,7 @@ function onDeviceSocket(ws: WebSocket, ip: string): void {
         clearTimeout(authTimer);
         let set = ctx.sockets.get(dev.id);
         if (!set) ctx.sockets.set(dev.id, (set = new Set()));
+        (ws as any).sentinelTokenHash = dev.tokenHash;
         set.add(ws);
         // The socket cannot outlive the session it was opened with.
         expiry = setTimeout(() => ws.close(4001, 'session_expired'), Math.max(1000, dev.expiresAt - now()));

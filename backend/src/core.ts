@@ -25,20 +25,34 @@ export function audit(
   const ts = now();
   const d = JSON.stringify(detail);
   const hash = sha256hex([prevHash, orgId, ts, actorType, actor, action, target ?? '', d].join('\n'));
-  run(ctx.db, 'INSERT INTO audit (org_id,ts,actor_type,actor,action,target,detail,prev_hash,hash) VALUES (?,?,?,?,?,?,?,?,?)',
+  const ins = run(ctx.db, 'INSERT INTO audit (org_id,ts,actor_type,actor,action,target,detail,prev_hash,hash) VALUES (?,?,?,?,?,?,?,?,?)',
     orgId, ts, actorType, actor, action, target, d, prevHash, hash);
+  // Head anchor: where the chain must end. Without it, deleting the newest entries leaves a
+  // chain that still verifies. (Someone who can also rewrite this row can still truncate;
+  // the dashboard shows the head so it can be noted outside the relay.)
+  run(ctx.db, 'INSERT OR REPLACE INTO meta (k,v) VALUES (?,?)', `audit_head:${orgId}`, `${Number(ins.lastInsertRowid)}|${hash}`);
   adminEvent(ctx, orgId, 'audit', { action, actor, actorType, target, ts });
 }
 
-export function verifyAuditChain(ctx: Ctx, orgId: string): { ok: boolean; entries: number; brokenAt: number | null } {
+export function verifyAuditChain(ctx: Ctx, orgId: string): { ok: boolean; entries: number; brokenAt: number | null; reason?: string; head?: { seq: number; hash: string } | null } {
   const rows = all<any>(ctx.db, 'SELECT * FROM audit WHERE org_id=? ORDER BY seq ASC', orgId);
   let prev = '0'.repeat(64);
   for (const r of rows) {
     const h = sha256hex([prev, r.org_id, r.ts, r.actor_type, r.actor, r.action, r.target ?? '', r.detail].join('\n'));
-    if (r.prev_hash !== prev || r.hash !== h) return { ok: false, entries: rows.length, brokenAt: r.seq };
+    if (r.prev_hash !== prev || r.hash !== h) return { ok: false, entries: rows.length, brokenAt: r.seq, reason: 'hash_mismatch' };
     prev = r.hash;
   }
-  return { ok: true, entries: rows.length, brokenAt: null };
+  const anchor = one<{ v: string }>(ctx.db, 'SELECT v FROM meta WHERE k=?', `audit_head:${orgId}`)?.v;
+  if (anchor) {
+    const [seqS, hash] = anchor.split('|');
+    const seq = Number(seqS);
+    const at = rows.find((r) => r.seq === seq);
+    // The anchored entry must still be there with the same hash. Entries after it are allowed
+    // (a crash between the insert and the anchor update) and are covered by the chain check.
+    if (!at || at.hash !== hash) return { ok: false, entries: rows.length, brokenAt: seq, reason: 'truncated_or_rewritten_head' };
+  }
+  const last = rows[rows.length - 1];
+  return { ok: true, entries: rows.length, brokenAt: null, head: last ? { seq: last.seq, hash: last.hash } : null };
 }
 
 export function incident(
@@ -100,6 +114,23 @@ export function accessLog(ctx: Ctx, deviceId: string | null, pid: string | null,
 }
 
 // Revoke a device: kill sessions, drop queued ciphertext, close sockets, tell the device to wipe.
+// Close live sockets opened with particular sessions. Each socket carries the hash of the
+// session token it authenticated with (set in server.ts), so ending a session ends its
+// stream too, instead of waiting for the socket to send a frame.
+export function closeSessionSockets(ctx: Ctx, deviceId: string, match: (tokenHash: string) => boolean, code: number, reason: string): number {
+  const set = ctx.sockets.get(deviceId);
+  if (!set) return 0;
+  let n = 0;
+  for (const ws of [...set]) {
+    if (!match((ws as any).sentinelTokenHash ?? '')) continue;
+    try { ws.send(JSON.stringify({ t: 'event', kind: 'session_ended', reason })); ws.close(code, reason); } catch { /* ignore */ }
+    set.delete(ws);
+    n++;
+  }
+  if (set.size === 0) ctx.sockets.delete(deviceId);
+  return n;
+}
+
 export function revokeDevice(ctx: Ctx, deviceId: string, reason: string): void {
   const t = now();
   run(ctx.db, 'UPDATE devices SET revoked_at=?, revoked_reason=? WHERE id=? AND revoked_at IS NULL', t, reason, deviceId);

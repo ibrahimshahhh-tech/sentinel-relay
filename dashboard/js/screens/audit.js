@@ -36,7 +36,8 @@ export function Audit() {
     <//>
 
     ${verify && (verify.failed ? html`<${Note} tone="warn">Verification could not run. ${verify.failed}<//>`
-      : verify.ok ? html`<${Note} tone="ok" icon="check"><strong>Chain intact.</strong> ${verify.entries} entries were recomputed from the first to the last and every hash matches. Checked at ${fmtDate(verify.at)}.<//>`
+      : verify.ok ? html`<${Note} tone="ok" icon="check"><strong>Chain intact.</strong> ${verify.entries} entries were recomputed from the first to the last and every hash matches. Checked at ${fmtDate(verify.at)}.${verify.head ? html` Head: entry ${verify.head.seq}, hash <span class="mono">${verify.head.hash.slice(0, 16)}</span>. Note it somewhere off this laptop to catch later deletion.` : ''}<//>`
+      : verify.reason === 'truncated_or_rewritten_head' ? html`<${Note} tone="alert" icon="sos"><strong>Newest entries missing.</strong> The relay recorded entry ${verify.brokenAt} as the end of the log, and it is no longer there with the same hash. Entries were deleted or rewritten after they were written. ${verify.entries} entries remain.<//>`
       : html`<${Note} tone="alert" icon="sos"><strong>Chain broken at entry ${verify.brokenAt}.</strong> ${verify.entries} entries were checked. The stored hash of entry ${verify.brokenAt} does not match its content or its predecessor, which means the log was altered after it was written.<//>`)}
 
     ${fresh > 0 && html`<button type="button" class="fresh" onClick=${loadFirst}>${fresh} new ${fresh === 1 ? 'entry' : 'entries'} since this page loaded. Show them.</button>`}

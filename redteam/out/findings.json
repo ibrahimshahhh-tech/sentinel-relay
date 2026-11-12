@@ -1,0 +1,36 @@
+[
+  {
+    "id": "F-SESS-02",
+    "title": "Logout leaves the live stream open",
+    "severity": "medium",
+    "component": "relay sessions / stream",
+    "impact": "A logged-out token (for example one copied off a device before the user signed out) keeps a passive stream that is still pushed envelopes, receipts and SOS events until the session would have expired. Content stays end-to-end encrypted, but metadata and ciphertext keep flowing.",
+    "remediation": "On logout, revoke-others and session expiry, close every socket opened with that session; re-check the session before each push, not only on inbound frames.",
+    "testCase": "SESS-02",
+    "status": "fixed",
+    "discovered": "2026-11-12T07:21:07.107Z",
+    "detail": "after POST /v1/logout the stream stayed open and was pushed envelope 7CSjYjJZxAzQHH8L",
+    "retest": {
+      "result": "pass",
+      "at": "2026-11-12T07:23:41.633Z",
+      "detail": "stream closed after logout (code 4001); no envelope pushed"
+    }
+  },
+  {
+    "id": "F-AUD-02",
+    "title": "Removing the newest audit entries is not detected",
+    "severity": "medium",
+    "component": "audit",
+    "impact": "Someone with write access to the relay database can erase the latest actions (for example a device revocation or a duress cancel attempt) and the chain still verifies, because nothing records where the chain should end.",
+    "remediation": "Keep the head hash and entry count outside the audit table (meta row updated in the same transaction, and shown on the dashboard) and verify against it.",
+    "testCase": "AUD-02",
+    "status": "fixed",
+    "discovered": "2026-11-12T07:20:13.002Z",
+    "detail": "deleted the last 2 of 7 entries; verify still says ok with 5 entries",
+    "retest": {
+      "result": "pass",
+      "at": "2026-11-12T07:23:41.633Z",
+      "detail": "deleting the last 2 of 7 entries was detected"
+    }
+  }
+]
