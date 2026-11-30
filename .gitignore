@@ -8,3 +8,8 @@ android/local.properties
 android/.kotlin/
 .DS_Store
 redteam/out/tmp/
+android/keystore/
+android/keystore.properties
+*.jks
+*.keystore
+.claude/

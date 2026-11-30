@@ -147,6 +147,12 @@ export function openDb(path: string): DB {
   // double-quoted string literals in a few places, so that dialect option is enabled.
   const db = new DatabaseSync(path, { enableDoubleQuotedStringLiterals: true });
   db.exec(SCHEMA);
+  // Safe additive migration for public @username handles.
+  const cols = db.prepare('PRAGMA table_info(personnel)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'username')) {
+    db.exec('ALTER TABLE personnel ADD COLUMN username TEXT');
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS personnel_username ON personnel(lower(username)) WHERE username IS NOT NULL');
   if (path !== ':memory:') {
     try {
       chmodSync(path, 0o600);

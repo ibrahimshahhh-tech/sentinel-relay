@@ -20,7 +20,10 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         // Release builds keep the app out of screenshots, screen recordings and the
         // recent-apps preview. Debug builds allow capture so the demo can be projected.
-        if (!BuildConfig.DEBUG) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        if (!BuildConfig.DEBUG) {
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+            if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
+        }
         handle(intent)
         setContent { Root() }
     }
@@ -48,6 +51,10 @@ class MainActivity : FragmentActivity() {
     private fun handle(i: Intent?) {
         val d = i?.data ?: return
         if (d.scheme == "sentinel" && d.host == "enrol" && !Engine.enrolled.value) Engine.enrol(d.toString())
+        if (d.scheme == "sentinel" && d.host == "add" && Engine.enrolled.value) {
+            val q = d.getQueryParameter("q") ?: d.getQueryParameter("u") ?: d.getQueryParameter("pid")
+            if (!q.isNullOrBlank()) Engine.pendingAddQuery.value = q
+        }
         intent = Intent(this, MainActivity::class.java)
     }
 }

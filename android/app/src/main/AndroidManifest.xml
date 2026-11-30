@@ -13,6 +13,7 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
         android:fullBackupContent="false"
+        android:usesCleartextTraffic="false"
         android:label="Sentinel"
         android:icon="@drawable/ic_mark"
         android:supportsRtl="true"
@@ -31,6 +32,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="sentinel" android:host="enrol" />
+                <data android:scheme="sentinel" android:host="add" />
             </intent-filter>
         </activity>
         <service android:name=".core.LinkService" android:exported="false" android:foregroundServiceType="remoteMessaging|location" />

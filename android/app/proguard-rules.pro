@@ -6,8 +6,9 @@
 -dontwarn javax.annotation.**
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**
-# Strip verbose and debug logging from release builds entirely.
+# Strip verbose, debug, and info logging from release builds entirely.
 -assumenosideeffects class android.util.Log {
     public static int v(...);
     public static int d(...);
+    public static int i(...);
 }

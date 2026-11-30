@@ -204,14 +204,16 @@ private fun ShareCard(modifier: Modifier) {
                     Text(label, color = if (duration == s) Bg else Dim, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (duration == s) Accent else Surface2).clickable { duration = s }.padding(horizontal = 12.dp, vertical = 7.dp))
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text("Demonstration position", color = Ink, fontSize = 14.sp); Text("Replays a synthetic route, marked SIMULATED", color = Dim, fontSize = 12.sp) }
-                Switch(demo, { demo = it }, colors = SwitchDefaults.colors(checkedTrackColor = Amber, checkedThumbColor = Bg, uncheckedTrackColor = Surface2, uncheckedBorderColor = Line))
+            if (org.sentinel.app.BuildConfig.DEBUG) {
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text("Demonstration position", color = Ink, fontSize = 14.sp); Text("Replays a synthetic route, marked SIMULATED", color = Dim, fontSize = 12.sp) }
+                    Switch(demo, { demo = it }, colors = SwitchDefaults.colors(checkedTrackColor = Amber, checkedThumbColor = Bg, uncheckedTrackColor = Surface2, uncheckedBorderColor = Line))
+                }
             }
             Spacer(Modifier.height(10.dp))
             Button({
-                if (demo) Engine.startShare(duration, 5, true)
+                if (org.sentinel.app.BuildConfig.DEBUG && demo) Engine.startShare(duration, 5, true)
                 else if (Loc.hasPermission(ctx)) Engine.startShare(duration, 10, false)
                 else ask.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
             }, Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)) { Text("Start sharing", fontWeight = FontWeight.SemiBold) }

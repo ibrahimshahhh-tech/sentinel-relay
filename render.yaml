@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: sentinel-relay
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: SENTINEL_PUBLIC_HTTP
+        value: "1"
+      - key: SENTINEL_OPEN_SIGNUP
+        value: "1"
+      - key: SENTINEL_DISABLE_ADMIN
+        value: "1"
+      - key: SENTINEL_DATA
+        value: "/tmp/sentinel-data"

@@ -78,6 +78,7 @@ object Engine {
     val groups = mutableStateOf<List<JSONObject>>(emptyList())
     val team = mutableStateOf<List<JSONObject>>(emptyList())
     val fences = mutableStateOf<List<JSONObject>>(emptyList())
+    val pendingAddQuery = mutableStateOf<String?>(null)
 
     var db: Db? = null
     private var store: Store? = null
@@ -119,8 +120,16 @@ object Engine {
         store = Store(d, ik, d.getS("reg")!!.toInt()).also { s ->
             s.onIdentityChanged = { p -> sys(p, "Security code changed. Verify this contact again before sharing sensitive information.") }
         }
-        http = pinnedClient(prefs.getString("caPem", "")!!)
+        val ca = prefs.getString("caPem", "") ?: ""
+        http = if (ca.isNotEmpty()) pinnedClient(ca) else systemClient()
     }
+
+    /** Standard system-TLS OkHttp client for public HTTPS relays (e.g. Render/Fly/Cloudflare). */
+    private fun systemClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
+        .build()
 
     /** OkHttp client that trusts exactly one authority: the relay CA delivered at enrolment. */
     private fun pinnedClient(caPem: String): OkHttpClient {
@@ -225,6 +234,98 @@ object Engine {
             } catch (e: Exception) {
                 status.value = "Enrolment failed: " + ((e as? ApiException)?.code ?: e.javaClass.simpleName)
             } finally { busy.value = false }
+        }
+    }
+
+    // ---- Public Self-Signup (WhatsApp-style) ---------------------------------------------
+    fun signup(serverUrl: String, name: String, username: String) {
+        if (busy.value) return
+        val base = serverUrl.trim().trimEnd('/')
+        val cleanName = name.trim()
+        val cleanUser = username.trim().removePrefix("@").lowercase()
+        if (!base.startsWith("https://")) {
+            status.value = "Sign-up failed: server URL must start with https://"
+            return
+        }
+        if (cleanName.isEmpty() || cleanName.length > 60) {
+            status.value = "Sign-up failed: enter your display name"
+            return
+        }
+        if (!Regex("^[a-z0-9_]{3,24}$").matches(cleanUser)) {
+            status.value = "Sign-up failed: username must be 3–24 letters, numbers, or _"
+            return
+        }
+        busy.value = true; status.value = "Generating keys in secure hardware"
+        io.execute {
+            try {
+                val client = systemClient()
+                val challenge = sha256(cleanUser.toByteArray())
+                Keys.createAuthKey(challenge)
+                Keys.wipeDb(app)
+                val d = Db(app)
+                val ik = IdentityKeyPair.generate()
+                val reg = KeyHelper.generateRegistrationId(false)
+                d.put("meta", "identity", ik.serialize()); d.putS("reg", reg.toString())
+                val s = Store(d, ik, reg)
+                val spk = ECKeyPair.generate()
+                val spkSig = ik.privateKey.calculateSignature(spk.publicKey.serialize())
+                s.storeSignedPreKey(1, SignedPreKeyRecord(1, System.currentTimeMillis(), spk, spkSig))
+                val identityB64 = B64.e(ik.publicKey.serialize())
+                val body = JSONObject()
+                    .put("username", cleanUser).put("name", cleanName)
+                    .put("authPub", B64.e(Keys.authPub())).put("identityKey", identityB64).put("registrationId", reg)
+                    .put("signedPreKey", JSONObject().put("id", 1).put("pub", B64.e(spk.publicKey.serialize())).put("sig", B64.e(spkSig)))
+                    .put("lastResortKyber", genKyber(s, ik, 1, LAST_RESORT_KYBER).getJSONObject(0))
+                    .put("preKeys", genPreKeys(s, d, 100)).put("kyberPreKeys", genKyber(s, ik, 50, null, d))
+                    .put("pop", B64.e(Keys.sign("sentinel-signup-v1|$cleanUser|$identityB64")))
+                    .put("attestation", JSONArray(Keys.attestation()))
+                    .put("device", JSONObject().put("model", "${Build.MANUFACTURER} ${Build.MODEL}").put("os", "Android ${Build.VERSION.RELEASE}")
+                        .put("sdk", Build.VERSION.SDK_INT).put("patch", Build.VERSION.SECURITY_PATCH).put("platform", "android"))
+                status.value = "Creating account on relay"
+                val r = call("POST", "/v1/signup", body, auth = false, client = client, base = base)
+                prefs.edit().putString("baseUrl", base).putString("caPem", "").putString("pid", r.getString("pid"))
+                    .putString("deviceId", r.getString("deviceId")).putString("username", cleanUser).apply()
+                db = d; store = s; http = client; wiped = false
+                s.onIdentityChanged = { p -> sys(p, "Security code changed. Verify this contact again before sharing sensitive information.") }
+                enrolled.value = true; status.value = ""
+                start()
+            } catch (e: Exception) {
+                val msg = when ((e as? ApiException)?.code) {
+                    "username_taken" -> "That @username is already taken"
+                    "signup_disabled" -> "Open sign-up is disabled on this server"
+                    else -> (e as? ApiException)?.code ?: e.javaClass.simpleName
+                }
+                status.value = "Sign-up failed: $msg"
+            } finally { busy.value = false }
+        }
+    }
+
+    fun lookupUser(query: String, onResult: (JSONObject?, String?) -> Unit) = io.execute {
+        try {
+            val r = call("GET", "/v1/users/lookup?q=${Uri.encode(query.trim())}")
+            onResult(r, null)
+        } catch (e: Exception) {
+            val code = (e as? ApiException)?.code ?: e.javaClass.simpleName
+            onResult(null, if (code == "user_not_found") "No user found" else code)
+        }
+    }
+
+    fun respondContact(pid: String, action: String) = io.execute {
+        runCatching {
+            call("POST", "/v1/contacts/respond", JSONObject().put("pid", pid).put("action", action))
+            refresh()
+        }
+    }
+
+    fun createGroup(name: String, memberPids: List<String>, onResult: (String?, String?) -> Unit) = io.execute {
+        try {
+            val arr = JSONArray()
+            memberPids.forEach { arr.put(it) }
+            val r = call("POST", "/v1/groups", JSONObject().put("name", name.trim()).put("members", arr))
+            refresh()
+            onResult("g:" + r.getString("id"), null)
+        } catch (e: Exception) {
+            onResult(null, (e as? ApiException)?.code ?: e.javaClass.simpleName)
         }
     }
 

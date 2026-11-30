@@ -1,10 +1,13 @@
 package org.sentinel.app.ui
 
+import android.content.Intent
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,10 +16,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -28,8 +33,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -37,6 +46,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import org.json.JSONObject
 import org.sentinel.app.core.Engine
 import org.sentinel.app.core.Msg
@@ -92,42 +103,97 @@ fun Avatar(text: String, color: Color = Accent, size: Int = 44) = Box(
     Modifier.size(size.dp).clip(CircleShape).background(Surface2).border(1.dp, color.copy(alpha = 0.35f), CircleShape), contentAlignment = Alignment.Center,
 ) { Text(text.take(2).uppercase(), color = color, fontWeight = FontWeight.SemiBold, fontSize = (size / 3).sp) }
 
-// ---- Enrolment -------------------------------------------------------------------------------
+// ---- Sign Up / Enrolment ---------------------------------------------------------------------
 @Composable
 fun Enrol() {
+    var mode by remember { mutableIntStateOf(0) } // 0 = Create Account (public), 1 = Invite Link (team)
+    var name by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var serverUrl by remember { mutableStateOf("https://") }
     var link by remember { mutableStateOf("") }
     val busy by Engine.busy
     val status by Engine.status
-    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(28.dp), verticalArrangement = Arrangement.Center) {
+    Column(
+        Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(28.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
         Icon(Icons.Outlined.Shield, null, tint = Accent, modifier = Modifier.size(40.dp))
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
         Text("Sentinel", color = Ink, fontSize = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
         Spacer(Modifier.height(6.dp))
-        Text("Secure communications for authorised personnel.", color = Dim, fontSize = 15.sp)
-        Spacer(Modifier.height(36.dp))
-        Label("Enrolment code")
-        Spacer(Modifier.height(8.dp))
-        BasicTextField(link, { link = it }, textStyle = TextStyle(color = Ink, fontSize = 14.sp, fontFamily = Mono), cursorBrush = SolidColor(Accent), maxLines = 4,
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface1).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(16.dp).heightIn(min = 64.dp))
-        Spacer(Modifier.height(10.dp))
-        Text("Command issues a single-use code for your device. Open the enrolment link, or paste it here. Your keys are generated on this phone and never leave it.", color = Dim, fontSize = 13.sp, lineHeight = 19.sp)
+        Text("End-to-end encrypted messaging with hardware-backed keys.", color = Dim, fontSize = 15.sp)
         Spacer(Modifier.height(24.dp))
-        Button({ Engine.enrol(link) }, enabled = !busy && link.startsWith("sentinel://"), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg, disabledContainerColor = Surface2, disabledContentColor = Dim)) {
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Dim, strokeWidth = 2.dp) else Text("Enrol this device", fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Surface1).border(1.dp, Line, RoundedCornerShape(10.dp)).padding(4.dp)) {
+            listOf("Create Account", "Invite Link").forEachIndexed { i, title ->
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                        .background(if (mode == i) Accent else Color.Transparent)
+                        .clickable { mode = i }.padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(title, color = if (mode == i) Bg else Dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            }
         }
-        if (status.isNotEmpty()) { Spacer(Modifier.height(16.dp)); Text(status, color = if (status.startsWith("Enrolment failed")) Alert else Dim, fontSize = 13.sp) }
+        Spacer(Modifier.height(22.dp))
+        if (mode == 0) {
+            Label("Display name")
+            Spacer(Modifier.height(6.dp))
+            BasicTextField(name, { name = it }, singleLine = true, textStyle = TextStyle(color = Ink, fontSize = 15.sp), cursorBrush = SolidColor(Accent),
+                keyboardOptions = KeyboardCapitalization.Words.let { KeyboardOptions(capitalization = it) },
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface1).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(14.dp),
+                decorationBox = { inner -> if (name.isEmpty()) Text("Your name", color = Dim, fontSize = 15.sp); inner() })
+            Spacer(Modifier.height(14.dp))
+            Label("Username")
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface1).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("@", color = Accent, fontSize = 15.sp, fontFamily = Mono, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.width(4.dp))
+                Box(Modifier.weight(1f)) {
+                    BasicTextField(username, { username = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' }.take(24) }, singleLine = true,
+                        textStyle = TextStyle(color = Ink, fontSize = 15.sp, fontFamily = Mono), cursorBrush = SolidColor(Accent), modifier = Modifier.fillMaxWidth())
+                    if (username.isEmpty()) Text("username", color = Dim, fontSize = 15.sp, fontFamily = Mono)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Label("Relay server URL")
+            Spacer(Modifier.height(6.dp))
+            BasicTextField(serverUrl, { serverUrl = it }, singleLine = true, textStyle = TextStyle(color = Ink, fontSize = 14.sp, fontFamily = Mono), cursorBrush = SolidColor(Accent),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface1).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(14.dp))
+            Spacer(Modifier.height(8.dp))
+            Text("Your encryption keys are generated on this phone and never leave it. Friends find you by @username, Sentinel ID, or QR code.", color = Dim, fontSize = 12.sp, lineHeight = 18.sp)
+            Spacer(Modifier.height(20.dp))
+            Button({ Engine.signup(serverUrl, name, username) },
+                enabled = !busy && name.isNotBlank() && username.length >= 3 && serverUrl.startsWith("https://") && serverUrl.length > 10,
+                shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg, disabledContainerColor = Surface2, disabledContentColor = Dim)) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Dim, strokeWidth = 2.dp) else Text("Create account", fontWeight = FontWeight.SemiBold)
+            }
+        } else {
+            Label("Enrolment code")
+            Spacer(Modifier.height(8.dp))
+            BasicTextField(link, { link = it }, textStyle = TextStyle(color = Ink, fontSize = 14.sp, fontFamily = Mono), cursorBrush = SolidColor(Accent), maxLines = 4,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface1).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(16.dp).heightIn(min = 64.dp))
+            Spacer(Modifier.height(10.dp))
+            Text("For private team relays: paste the single-use sentinel://enrol link issued by your admin.", color = Dim, fontSize = 13.sp, lineHeight = 19.sp)
+            Spacer(Modifier.height(20.dp))
+            Button({ Engine.enrol(link) }, enabled = !busy && link.startsWith("sentinel://"), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().height(52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg, disabledContainerColor = Surface2, disabledContentColor = Dim)) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Dim, strokeWidth = 2.dp) else Text("Enrol this device", fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (status.isNotEmpty()) { Spacer(Modifier.height(16.dp)); Text(status, color = if (status.contains("failed", ignoreCase = true)) Alert else Dim, fontSize = 13.sp) }
     }
 }
 
 // ---- Main shell -------------------------------------------------------------------------------
 private data class TabDef(val title: String, val icon: ImageVector)
-private val tabs = listOf(TabDef("Messages", Icons.Outlined.Forum), TabDef("Team", Icons.Outlined.Groups), TabDef("Map", Icons.Outlined.Map), TabDef("Safety", Icons.Outlined.HealthAndSafety), TabDef("Device", Icons.Outlined.Security))
+private val tabs = listOf(TabDef("Chats", Icons.Outlined.Forum), TabDef("Contacts", Icons.Outlined.Groups), TabDef("Map", Icons.Outlined.Map), TabDef("Safety", Icons.Outlined.HealthAndSafety), TabDef("Device", Icons.Outlined.Security))
 
 @Composable
 fun Main() {
     var tab by remember { mutableIntStateOf(0) }
     var conv by remember { mutableStateOf<String?>(null) }
+    val pendingAdd by Engine.pendingAddQuery
+    LaunchedEffect(pendingAdd) { if (!pendingAdd.isNullOrBlank()) tab = 1 }
     if (conv != null) { ChatScreen(conv!!) { conv = null }; return }
     val connected by Engine.connected
     val status by Engine.status
@@ -144,7 +210,7 @@ fun Main() {
         }
         if (status.isNotEmpty()) Text(status, color = Amber, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().background(Surface1).padding(horizontal = 22.dp, vertical = 9.dp))
         Box(Modifier.weight(1f)) {
-            when (tab) { 0 -> Conversations { conv = it }; 1 -> Team { conv = it }; 2 -> TeamMap(); 3 -> Safety(); else -> Device() }
+            when (tab) { 0 -> Conversations({ conv = it }, { tab = 1 }); 1 -> Team { conv = it }; 2 -> TeamMap(); 3 -> Safety(); else -> Device() }
         }
         HorizontalDivider(color = Line)
         Row(Modifier.fillMaxWidth().background(Bg).navigationBarsPadding().padding(vertical = 8.dp)) {
@@ -164,10 +230,11 @@ private data class ConvRow(val id: String, val title: String, val sub: String, v
 private fun nameOf(pid: String): String = Engine.directory.value.firstOrNull { it.optString("pid") == pid }?.optString("callsign") ?: fmtPid(pid)
 
 @Composable
-fun Conversations(open: (String) -> Unit) {
+fun Conversations(open: (String) -> Unit, openContacts: () -> Unit = {}) {
     val t = Engine.tick.intValue
     val dir by Engine.directory
     val groups by Engine.groups
+    val incomingCount = remember(dir) { dir.count { it.optString("relation") == "pending" && it.optString("direction") == "incoming" } }
     val rows = remember(t, dir, groups) {
         val d = Engine.db
         val out = mutableListOf<ConvRow>()
@@ -176,24 +243,48 @@ fun Conversations(open: (String) -> Unit) {
         for ((id, title) in listOf("sys:command" to "Command announcements", "sys:security" to "Security notices")) d?.last(id)?.let { out += ConvRow(id, title, "", "SYSTEM", false, it, d.unread(id)) }
         out.sortedByDescending { it.last?.ts ?: 0 }
     }
-    if (rows.isEmpty()) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No conversations yet", color = Dim) }; return }
-    LazyColumn(Modifier.fillMaxSize()) {
-        items(rows, key = { it.id }) { r ->
-            Row(Modifier.fillMaxWidth().clickable { open(r.id) }.padding(horizontal = 22.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(r.title, if (r.tag == "SYSTEM") Amber else Accent)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(r.title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
-                        if (r.tag != null) { Spacer(Modifier.width(8.dp)); Tag(r.tag, Dim) }
-                        if (r.sim) { Spacer(Modifier.width(8.dp)); Tag("SIM", Amber) }
-                    }
-                    Spacer(Modifier.height(3.dp))
-                    Text(r.last?.let { (if (it.mine) "You: " else "") + it.body.replace("\n", " ") } ?: r.sub, color = Dim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.fillMaxSize()) {
+        if (incomingCount > 0) {
+            Row(Modifier.fillMaxWidth().background(Surface1).clickable(onClick = openContacts).padding(horizontal = 22.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.PersonAdd, null, tint = Accent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("$incomingCount incoming contact request${if (incomingCount > 1) "s" else ""}", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                Text("Review", color = Ink, fontSize = 13.sp)
+            }
+            HorizontalDivider(color = Line)
+        }
+        if (rows.isEmpty()) {
+            Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Outlined.Forum, null, tint = Dim, modifier = Modifier.size(36.dp))
+                Spacer(Modifier.height(12.dp))
+                Text("No chats yet", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(6.dp))
+                Text("Add friends by @username, Sentinel ID, or QR code in Contacts.", color = Dim, fontSize = 13.sp)
+                Spacer(Modifier.height(16.dp))
+                Button(openContacts, shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)) {
+                    Text("Add Contact", fontWeight = FontWeight.SemiBold)
                 }
-                Column(horizontalAlignment = Alignment.End) {
-                    if (r.last != null) Text(clock(r.last.ts), color = Dim, fontSize = 12.sp)
-                    if (r.unread > 0) { Spacer(Modifier.height(5.dp)); Box(Modifier.clip(CircleShape).background(Accent).padding(horizontal = 7.dp, vertical = 2.dp)) { Text("${r.unread}", color = Bg, fontSize = 11.sp, fontWeight = FontWeight.Bold) } }
+            }
+            return
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(rows, key = { it.id }) { r ->
+                Row(Modifier.fillMaxWidth().clickable { open(r.id) }.padding(horizontal = 22.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(r.title, if (r.tag == "SYSTEM") Amber else Accent)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(r.title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+                            if (r.tag != null) { Spacer(Modifier.width(8.dp)); Tag(r.tag, Dim) }
+                            if (r.sim) { Spacer(Modifier.width(8.dp)); Tag("SIM", Amber) }
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(r.last?.let { (if (it.mine) "You: " else "") + it.body.replace("\n", " ") } ?: r.sub, color = Dim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        if (r.last != null) Text(clock(r.last.ts), color = Dim, fontSize = 12.sp)
+                        if (r.unread > 0) { Spacer(Modifier.height(5.dp)); Box(Modifier.clip(CircleShape).background(Accent).padding(horizontal = 7.dp, vertical = 2.dp)) { Text("${r.unread}", color = Bg, fontSize = 11.sp, fontWeight = FontWeight.Bold) } }
+                    }
                 }
             }
         }
@@ -290,29 +381,245 @@ private fun Bubble(m: Msg, group: Boolean) {
     }
 }
 
-// ---- Team ---------------------------------------------------------------------------------------
+// ---- Contacts / Team ---------------------------------------------------------------------------
+private fun makeQrBitmap(content: String, size: Int = 512): Bitmap {
+    val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    for (x in 0 until size) {
+        for (y in 0 until size) {
+            bmp.setPixel(x, y, if (matrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+        }
+    }
+    return bmp
+}
+
 @Composable
 fun Team(open: (String) -> Unit) {
     val dir by Engine.directory
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
-        items(dir, key = { it.optString("pid") }) { p ->
-            val rel = p.optString("relation")
-            val pid = p.optString("pid")
-            Row(Modifier.fillMaxWidth().clickable(enabled = rel == "contact") { open(pid) }.padding(horizontal = 22.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(p.optString("callsign"), if (p.optInt("checked_in") == 1) Accent else Dim)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(p.optString("callsign"), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        if (rel == "self") { Spacer(Modifier.width(8.dp)); Tag("YOU", Accent) }
-                        if (p.optInt("simulated") == 1) { Spacer(Modifier.width(8.dp)); Tag("SIM", Amber) }
+    val me by Engine.me
+    val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<JSONObject?>(null) }
+    var searchErr by remember { mutableStateOf<String?>(null) }
+    var showQr by remember { mutableStateOf(false) }
+    var showNewGroup by remember { mutableStateOf(false) }
+    val pendingAdd by Engine.pendingAddQuery
+
+    LaunchedEffect(pendingAdd) {
+        val q = pendingAdd
+        if (!q.isNullOrBlank()) {
+            query = q
+            Engine.pendingAddQuery.value = null
+            searching = true; searchErr = null; found = null
+            Engine.lookupUser(q) { res, err -> found = res; searchErr = err; searching = false }
+        }
+    }
+
+    val incoming = remember(dir) { dir.filter { it.optString("relation") == "pending" && it.optString("direction") == "incoming" } }
+    val outgoing = remember(dir) { dir.filter { it.optString("relation") == "pending" && it.optString("direction") == "outgoing" } }
+    val contacts = remember(dir) { dir.filter { it.optString("relation") == "contact" } }
+    val others = remember(dir) { dir.filter { it.optString("relation") == "none" } }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ showQr = true }, Modifier.weight(1f), shape = RoundedCornerShape(10.dp)) {
+                        Icon(Icons.Outlined.QrCode2, null, tint = Accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("My QR", color = Ink, fontSize = 13.sp)
                     }
-                    Text(listOf(p.optString("name"), p.optString("title")).filter { it.isNotEmpty() }.joinToString("  ·  "), color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(fmtPid(pid) + "  ·  " + p.optString("availability").replace('_', ' '), color = Dim, fontSize = 12.sp, fontFamily = Mono)
+                    OutlinedButton({ showNewGroup = true }, Modifier.weight(1f), shape = RoundedCornerShape(10.dp), enabled = contacts.isNotEmpty()) {
+                        Icon(Icons.Outlined.GroupAdd, null, tint = Accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("New Group", color = if (contacts.isNotEmpty()) Ink else Dim, fontSize = 13.sp)
+                    }
                 }
-                if (rel == "none" || rel == "pending") TextButton({ Engine.action("/v1/contacts/request", JSONObject().put("pid", pid)) }) { Text(if (rel == "pending") "Pending" else "Request", color = Accent, fontSize = 13.sp) }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Surface1).border(1.dp, Line, RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = Ink, fontSize = 14.sp, fontFamily = Mono), cursorBrush = SolidColor(Accent), modifier = Modifier.fillMaxWidth())
+                        if (query.isEmpty()) Text("Add by @username or XXXX-XXXX", color = Dim, fontSize = 13.sp)
+                    }
+                    Button({
+                        searching = true; searchErr = null; found = null
+                        Engine.lookupUser(query) { res, err -> found = res; searchErr = err; searching = false }
+                    }, enabled = !searching && query.trim().length >= 2, shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)) {
+                        Text(if (searching) "…" else "Find", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                }
+                if (searchErr != null) Text(searchErr!!, color = Amber, fontSize = 12.sp)
+                found?.let { u ->
+                    val uPid = u.optString("pid")
+                    val uRel = u.optString("relation")
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface1).border(1.dp, Accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(u.optString("callsign"), Accent, 40)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(u.optString("callsign"), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${u.optString("name")}  ·  ${fmtPid(uPid)}", color = Dim, fontSize = 12.sp, fontFamily = Mono)
+                        }
+                        when (uRel) {
+                            "self" -> Tag("YOU", Accent)
+                            "contact" -> TextButton({ open(uPid) }) { Text("Chat", color = Accent, fontWeight = FontWeight.SemiBold) }
+                            "pending_out" -> Tag("SENT", Amber)
+                            "pending_in" -> Button({ Engine.respondContact(uPid, "accept"); found = null; query = "" }, shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)) { Text("Accept", fontSize = 12.sp) }
+                            else -> Button({ Engine.action("/v1/contacts/request", JSONObject().put("pid", uPid)); found = null; query = "" }, shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)) { Text("Add", fontSize = 12.sp) }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(color = Line)
+        }
+
+        if (incoming.isNotEmpty()) {
+            item { Label("Incoming requests", Accent, Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp)) }
+            items(incoming, key = { "in:" + it.optString("pid") }) { p ->
+                val pid = p.optString("pid")
+                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(p.optString("callsign"), Amber)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(p.optString("callsign"), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Text("${p.optString("name")}  ·  ${fmtPid(pid)}", color = Dim, fontSize = 12.sp, fontFamily = Mono)
+                    }
+                    TextButton({ Engine.respondContact(pid, "decline") }) { Text("Decline", color = Dim, fontSize = 13.sp) }
+                    Button({ Engine.respondContact(pid, "accept") }, shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text("Accept", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
+
+        if (outgoing.isNotEmpty()) {
+            item { Label("Sent requests", Dim, Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp)) }
+            items(outgoing, key = { "out:" + it.optString("pid") }) { p ->
+                val pid = p.optString("pid")
+                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(p.optString("callsign"), Dim)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(p.optString("callsign"), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("${p.optString("name")}  ·  ${fmtPid(pid)}", color = Dim, fontSize = 12.sp, fontFamily = Mono)
+                    }
+                    Tag("PENDING", Amber)
+                }
+            }
+        }
+
+        if (contacts.isNotEmpty()) {
+            item { Label("Contacts", Dim, Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp)) }
+            items(contacts, key = { "c:" + it.optString("pid") }) { p ->
+                val pid = p.optString("pid")
+                Row(Modifier.fillMaxWidth().clickable { open(pid) }.padding(horizontal = 22.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(p.optString("callsign"), if (p.optInt("checked_in") == 1) Accent else Dim)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(p.optString("callsign"), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            if (p.optInt("simulated") == 1) { Spacer(Modifier.width(8.dp)); Tag("SIM", Amber) }
+                        }
+                        Text(listOf(p.optString("name"), p.optString("title")).filter { it.isNotEmpty() }.joinToString("  ·  "), color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(fmtPid(pid), color = Dim, fontSize = 12.sp, fontFamily = Mono)
+                    }
+                    Icon(Icons.Outlined.Forum, null, tint = Accent, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+
+        if (others.isNotEmpty()) {
+            item { Label("Directory", Dim, Modifier.padding(start = 22.dp, top = 14.dp, bottom = 4.dp)) }
+            items(others, key = { "o:" + it.optString("pid") }) { p ->
+                val pid = p.optString("pid")
+                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(p.optString("callsign"), Dim)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(p.optString("callsign"), color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Text("${p.optString("name")}  ·  ${fmtPid(pid)}", color = Dim, fontSize = 12.sp, fontFamily = Mono)
+                    }
+                    TextButton({ Engine.action("/v1/contacts/request", JSONObject().put("pid", pid)) }) { Text("Request", color = Accent, fontSize = 13.sp) }
+                }
+            }
+        }
+    }
+
+    if (showQr) {
+        val myHandle = me?.optString("callsign")?.takeIf { it.isNotBlank() } ?: fmtPid(Engine.pid)
+        val qrLink = "sentinel://add?q=${if (myHandle.startsWith("@")) myHandle else Engine.pid}"
+        val bmp = remember(qrLink) { makeQrBitmap(qrLink) }
+        AlertDialog(
+            onDismissRequest = { showQr = false },
+            containerColor = Surface1,
+            title = { Text("My Sentinel QR", color = Ink) },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White).padding(12.dp)) {
+                        Image(bmp.asImageBitmap(), "QR Code", Modifier.size(200.dp))
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(myHandle, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono)
+                    Text("ID: ${fmtPid(Engine.pid)}", color = Dim, fontSize = 13.sp, fontFamily = Mono)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({ clipboard.setText(AnnotatedString(myHandle)) }) { Text("Copy", color = Ink) }
+                        Button({
+                            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Add me on Sentinel: $myHandle (ID: ${fmtPid(Engine.pid)}) — $qrLink")
+                            ctx.startActivity(Intent.createChooser(send, "Share Sentinel contact"))
+                        }, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)) { Text("Share") }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ showQr = false }) { Text("Done", color = Accent) } },
+        )
+    }
+
+    if (showNewGroup) {
+        var gName by remember { mutableStateOf("") }
+        val picked = remember { mutableStateListOf<String>() }
+        var gErr by remember { mutableStateOf<String?>(null) }
+        var creating by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!creating) showNewGroup = false },
+            containerColor = Surface1,
+            title = { Text("New encrypted group", color = Ink) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Bg).border(1.dp, Line, RoundedCornerShape(10.dp)).padding(12.dp)) {
+                        BasicTextField(gName, { gName = it }, singleLine = true, textStyle = TextStyle(color = Ink, fontSize = 15.sp), cursorBrush = SolidColor(Accent), modifier = Modifier.fillMaxWidth())
+                        if (gName.isEmpty()) Text("Group name", color = Dim, fontSize = 15.sp)
+                    }
+                    Label("Select members")
+                    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                        contacts.forEach { p ->
+                            val pid = p.optString("pid")
+                            val sel = pid in picked
+                            Row(Modifier.fillMaxWidth().clickable { if (sel) picked.remove(pid) else picked.add(pid) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(sel, { if (it) picked.add(pid) else picked.remove(pid) }, colors = CheckboxDefaults.colors(checkedColor = Accent, checkmarkColor = Bg))
+                                Column {
+                                    Text(p.optString("callsign"), color = Ink, fontSize = 14.sp)
+                                    Text(p.optString("name"), color = Dim, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                    if (gErr != null) Text(gErr!!, color = Alert, fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                Button({
+                    creating = true; gErr = null
+                    Engine.createGroup(gName, picked.toList()) { convId, err ->
+                        creating = false
+                        if (convId != null) { showNewGroup = false; open(convId) } else gErr = err
+                    }
+                }, enabled = !creating && gName.isNotBlank() && picked.isNotEmpty(), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg)) {
+                    Text(if (creating) "Creating…" else "Create", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = { TextButton({ showNewGroup = false }, enabled = !creating) { Text("Cancel", color = Dim) } },
+        )
     }
 }
 

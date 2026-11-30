@@ -12,7 +12,7 @@ import {
   canCommunicate, contactState, policyFor, isCommander, closeSessionSockets,
 } from './core.ts';
 import {
-  now, b64, sha256hex, randomToken, randomId, HttpError, bad, forbidden, notFound, str, optStr, int, num,
+  now, b64, sha256hex, randomToken, randomId, newPid, HttpError, bad, forbidden, notFound, str, optStr, int, num,
   b64field, oneOf, normPid, log,
 } from './util.ts';
 import { verifyAttestation } from './attestation.ts';
@@ -247,7 +247,81 @@ export function deviceRoutes(ctx: Ctx): Router {
   const blobDir = join(ctx.dataDir, 'blobs');
   mkdirSync(blobDir, { recursive: true, mode: 0o700 });
 
-  r.get('/v1/server-info', () => ({ name: 'sentinel-relay', api: 1, time: now() }));
+  r.get('/v1/server-info', () => ({
+    name: 'sentinel-relay',
+    api: 1,
+    time: now(),
+    openSignup: process.env.SENTINEL_OPEN_SIGNUP !== '0',
+  }));
+
+  // ---- Public Self-Signup (WhatsApp-style) -----------------------------------------
+  r.post('/v1/signup', async (req) => {
+    if (process.env.SENTINEL_OPEN_SIGNUP === '0') throw forbidden('signup_disabled');
+    if (!ctx.limiter.check(`signup:${req.ip}`, 10, 3600_000)) throw new HttpError(429, 'rate_limited');
+    const b = req.body;
+    const rawUser = str(b.username, 'username', 25, 3).trim().replace(/^@/, '').toLowerCase();
+    if (!/^[a-z0-9_]{3,24}$/.test(rawUser)) throw bad('invalid_username');
+    const name = str(b.name, 'name', 60, 1).trim();
+    const authSpki = b64field(b.authPub, 'authPub', 200, 80);
+    const authPub = importAuthPub(authSpki);
+    const identityRaw = b64field(b.identityKey, 'identityKey', 33, 33);
+    let identity: PublicKey;
+    try { identity = PublicKey.deserialize(identityRaw); } catch { throw bad('invalid_field', 'identityKey'); }
+    const registrationId = int(b.registrationId, 'registrationId', 1, 16380);
+    const spk = parseSignedKey(b.signedPreKey, 'signedPreKey', identity, false);
+    const lrk = parseSignedKey(b.lastResortKyber, 'lastResortKyber', identity, true);
+    const preKeys = parsePreKeys(b.preKeys ?? [], 200);
+    const kyberPreKeys = (Array.isArray(b.kyberPreKeys) ? b.kyberPreKeys : []).slice(0, 200)
+      .map((k: any, i: number) => parseSignedKey(k, `kyberPreKeys[${i}]`, identity, true));
+    const pop = b64field(b.pop, 'pop', 80, 60);
+    if (!verifySig(authPub, `sentinel-signup-v1|${rawUser}|${b64(identityRaw)}`, pop)) throw forbidden('bad_proof');
+    const d = b.device ?? {};
+    const model = optStr(d.model, 'device.model', 80);
+    const os = optStr(d.os, 'device.os', 40);
+    const platform = oneOf(d.platform ?? 'android', 'device.platform', ['android', 'ios'] as const);
+    const sdk = d.sdk === undefined ? null : int(d.sdk, 'device.sdk', 1, 200);
+    const patch = optStr(d.patch, 'device.patch', 20);
+    let attest: any = { status: 'not_provided' };
+    if (Array.isArray(b.attestation) && b.attestation.length > 0 && b.attestation.length <= 8) {
+      const chain = b.attestation.map((c: unknown, i: number) => b64field(c, `attestation[${i}]`, 8192, 100));
+      attest = verifyAttestation(chain, Buffer.from(sha256hex(rawUser), 'hex'), authSpki);
+    }
+
+    const PUBLIC_ORG = 'public';
+    const created = tx(ctx.db, () => {
+      if (one(ctx.db, 'SELECT 1 FROM personnel WHERE lower(username)=?', rawUser)) return null;
+      if (!one(ctx.db, 'SELECT 1 FROM orgs WHERE id=?', PUBLIC_ORG)) {
+        run(ctx.db, 'INSERT INTO orgs (id,name,created_at,policy) VALUES (?,?,?,?)', PUBLIC_ORG, 'Sentinel Public', now(), '{}');
+      }
+      let pid = newPid();
+      while (one(ctx.db, 'SELECT 1 FROM personnel WHERE pid=?', pid)) pid = newPid();
+      const t = now();
+      run(ctx.db,
+        `INSERT INTO personnel (pid,org_id,name,callsign,username,role,title,status,availability,checked_in,checked_at,simulated,created_at)
+         VALUES (?,?,?,?,?,'member','', 'active','available',0,0,0,?)`,
+        pid, PUBLIC_ORG, name, `@${rawUser}`, rawUser, t);
+      const id = randomId(10);
+      run(ctx.db,
+        `INSERT INTO devices (id,pid,auth_pub,identity_key,registration_id,model,os,sdk,patch,platform,attest,enrolled_at,last_ip)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        id, pid, authSpki, identityRaw, registrationId, model, os, sdk, patch, platform, JSON.stringify(attest), t, req.ip);
+      run(ctx.db, 'INSERT INTO signed_prekeys (device_id,key_id,pub,sig) VALUES (?,?,?,?)', id, spk.id, spk.pub, spk.sig);
+      run(ctx.db, 'INSERT INTO kyber_last_resort (device_id,key_id,pub,sig) VALUES (?,?,?,?)', id, lrk.id, lrk.pub, lrk.sig);
+      for (const k of preKeys) run(ctx.db, 'INSERT OR IGNORE INTO prekeys (device_id,key_id,pub) VALUES (?,?,?)', id, k.id, k.pub);
+      for (const k of kyberPreKeys) run(ctx.db, 'INSERT OR IGNORE INTO kyber_prekeys (device_id,key_id,pub,sig) VALUES (?,?,?,?)', id, k.id, k.pub, k.sig);
+      return { id, pid };
+    });
+    if (!created) throw new HttpError(409, 'username_taken');
+    audit(ctx, PUBLIC_ORG, 'device', created.pid, 'user.signup', created.id, { username: rawUser, platform });
+    return {
+      pid: created.pid,
+      deviceId: created.id,
+      username: rawUser,
+      name,
+      callsign: `@${rawUser}`,
+      org: { id: PUBLIC_ORG, name: 'Sentinel Public' },
+    };
+  });
 
   // ---- Enrolment -------------------------------------------------------------------
   r.post('/v1/enrol', async (req) => {
@@ -424,7 +498,7 @@ export function deviceRoutes(ctx: Ctx): Router {
   // ---- Profile and directory -------------------------------------------------------
   r.get('/v1/me', (req) => {
     const dev = auth(ctx, req);
-    const p = one<any>(ctx.db, 'SELECT pid, name, callsign, role, title, availability, checked_in, checked_at FROM personnel WHERE pid=?', dev.pid);
+    const p = one<any>(ctx.db, 'SELECT pid, name, callsign, username, role, title, availability, checked_in, checked_at FROM personnel WHERE pid=?', dev.pid);
     const org = one<any>(ctx.db, 'SELECT id, name FROM orgs WHERE id=?', dev.orgId);
     const share = one<any>(ctx.db, 'SELECT started_at, expires_at, interval_sec, reason FROM shares WHERE pid=? AND expires_at>?', dev.pid, now());
     const sos = one<any>(ctx.db, 'SELECT id, kind, status, started_at, level FROM sos WHERE pid=? AND status IN ("active","acknowledged")', dev.pid);
@@ -433,20 +507,67 @@ export function deviceRoutes(ctx: Ctx): Router {
 
   r.get('/v1/directory', (req) => {
     const dev = auth(ctx, req);
-    const rows = all<any>(ctx.db,
-      `SELECT p.pid, p.name, p.callsign, p.role, p.title, p.availability, p.checked_in, p.simulated,
-              EXISTS(SELECT 1 FROM devices d WHERE d.pid=p.pid AND d.revoked_at IS NULL) AS enrolled
-       FROM personnel p WHERE p.org_id=? AND p.status='active' ORDER BY p.callsign`, dev.orgId);
+    // Public org keeps user discovery private (WhatsApp-style): only return self,
+    // accepted/pending contacts, and shared-group peers.
+    const rows = dev.orgId === 'public'
+      ? all<any>(ctx.db,
+        `SELECT DISTINCT p.pid, p.name, p.callsign, p.username, p.role, p.title, p.availability, p.checked_in, p.simulated,
+                EXISTS(SELECT 1 FROM devices d WHERE d.pid=p.pid AND d.revoked_at IS NULL) AS enrolled
+         FROM personnel p
+         WHERE p.org_id='public' AND p.status='active' AND (
+           p.pid=?
+           OR EXISTS(SELECT 1 FROM contacts c WHERE (c.a=? AND c.b=p.pid) OR (c.b=? AND c.a=p.pid))
+           OR EXISTS(SELECT 1 FROM group_members x JOIN group_members y ON y.group_id=x.group_id WHERE x.pid=? AND y.pid=p.pid)
+         )
+         ORDER BY p.callsign`, dev.pid, dev.pid, dev.pid, dev.pid)
+      : all<any>(ctx.db,
+        `SELECT p.pid, p.name, p.callsign, p.username, p.role, p.title, p.availability, p.checked_in, p.simulated,
+                EXISTS(SELECT 1 FROM devices d WHERE d.pid=p.pid AND d.revoked_at IS NULL) AS enrolled
+         FROM personnel p WHERE p.org_id=? AND p.status='active' ORDER BY p.callsign`, dev.orgId);
     const units = all<any>(ctx.db,
       `SELECT gm.pid, g.name FROM group_members gm JOIN groups g ON g.id=gm.group_id WHERE g.org_id=? AND g.kind='unit'`, dev.orgId);
     const byPid = new Map<string, string[]>();
     for (const u of units) byPid.set(u.pid, [...(byPid.get(u.pid) ?? []), u.name]);
     return {
-      personnel: rows.map((p) => ({
-        ...p, units: byPid.get(p.pid) ?? [],
-        relation: p.pid === dev.pid ? 'self' : canCommunicate(ctx, dev.pid, p.pid) ? 'contact' : (contactState(ctx, dev.pid, p.pid) ?? 'none'),
-      })),
+      personnel: rows.map((p) => {
+        const [a, b] = dev.pid < p.pid ? [dev.pid, p.pid] : [p.pid, dev.pid];
+        const c = p.pid === dev.pid ? null : one<{ state: string; requested_by: string }>(ctx.db, 'SELECT state, requested_by FROM contacts WHERE a=? AND b=?', a, b);
+        const rel = p.pid === dev.pid
+          ? 'self'
+          : canCommunicate(ctx, dev.pid, p.pid)
+            ? 'contact'
+            : (c?.state ?? 'none');
+        return {
+          ...p,
+          units: byPid.get(p.pid) ?? [],
+          relation: rel,
+          direction: c?.state === 'pending' ? (c.requested_by === dev.pid ? 'outgoing' : 'incoming') : null,
+        };
+      }),
     };
+  });
+
+  // ---- Exact user lookup by @username or Sentinel ID (XXXX-XXXX) ---------------------
+  r.get('/v1/users/lookup', (req) => {
+    const dev = auth(ctx, req);
+    if (!ctx.limiter.check(`lookup:${dev.id}`, 30, 600_000)) throw new HttpError(429, 'rate_limited');
+    const q = str(req.url.searchParams.get('q') ?? '', 'q', 40, 2).trim();
+    const pid = normPid(q);
+    const cleanUser = q.replace(/^@/, '').toLowerCase();
+    const peer = pid
+      ? one<any>(ctx.db, 'SELECT pid, name, callsign, username FROM personnel WHERE pid=? AND org_id=? AND status="active"', pid, dev.orgId)
+      : one<any>(ctx.db, 'SELECT pid, name, callsign, username FROM personnel WHERE lower(username)=? AND org_id=? AND status="active"', cleanUser, dev.orgId);
+    if (!peer) throw notFound('user_not_found');
+    const [a, b] = dev.pid < peer.pid ? [dev.pid, peer.pid] : [peer.pid, dev.pid];
+    const c = peer.pid === dev.pid ? null : one<{ state: string; requested_by: string }>(ctx.db, 'SELECT state, requested_by FROM contacts WHERE a=? AND b=?', a, b);
+    const relation = peer.pid === dev.pid
+      ? 'self'
+      : canCommunicate(ctx, dev.pid, peer.pid)
+        ? 'contact'
+        : c?.state === 'pending'
+          ? (c.requested_by === dev.pid ? 'pending_out' : 'pending_in')
+          : 'none';
+    return { ...peer, relation };
   });
 
   r.post('/v1/status', (req) => {
@@ -482,7 +603,12 @@ export function deviceRoutes(ctx: Ctx): Router {
   r.post('/v1/contacts/request', (req) => {
     const dev = auth(ctx, req);
     if (!ctx.limiter.check(`creq:${dev.id}`, 20, 3600_000)) throw new HttpError(429, 'rate_limited');
-    const pid = normPid(req.body.pid);
+    let pid = normPid(req.body.pid);
+    if (!pid && typeof req.body.username === 'string') {
+      const clean = req.body.username.trim().replace(/^@/, '').toLowerCase();
+      const found = one<{ pid: string }>(ctx.db, 'SELECT pid FROM personnel WHERE lower(username)=? AND org_id=? AND status="active"', clean, dev.orgId);
+      pid = found?.pid ?? null;
+    }
     if (!pid || pid === dev.pid) throw bad('invalid_field', 'pid');
     const peer = one<any>(ctx.db, 'SELECT org_id, status FROM personnel WHERE pid=?', pid);
     // Same answer for "unknown ID" and "other organisation": no cross-org enumeration.

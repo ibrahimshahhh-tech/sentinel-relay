@@ -19,7 +19,9 @@ import { now, randomToken, sha256hex, RateLimiter, HttpError, log, sha256 } from
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const REPO = resolve(ROOT, '..');
 const DATA = resolve(process.env.SENTINEL_DATA ?? join(ROOT, 'data'));
-const PORT = Number(process.env.SENTINEL_PORT ?? 8443);
+const PUBLIC_HTTP = process.env.SENTINEL_PUBLIC_HTTP === '1';
+const DISABLE_ADMIN = process.env.SENTINEL_DISABLE_ADMIN === '1' || PUBLIC_HTTP;
+const PORT = Number(process.env.PORT ?? process.env.SENTINEL_PORT ?? 8443);
 const ADMIN_PORT = Number(process.env.SENTINEL_ADMIN_PORT ?? 8470);
 const QUIET = process.env.SENTINEL_QUIET === '1';
 
@@ -33,7 +35,7 @@ function lanHost(): string {
 
 mkdirSync(DATA, { recursive: true, mode: 0o700 });
 const pki = join(DATA, 'pki');
-if (!existsSync(join(pki, 'server.pem'))) {
+if (!PUBLIC_HTTP && !existsSync(join(pki, 'server.pem'))) {
   console.error(`No certificates in ${pki}. Run: npm run pki`);
   process.exit(1);
 }
@@ -102,30 +104,36 @@ async function serveTile(url: URL, res: http.ServerResponse): Promise<void> {
 
 // ---- Device plane ------------------------------------------------------------------
 const devRouter = deviceRoutes(ctx);
-const caPem = readFileSync(join(pki, 'ca.pem'));
-const deviceServer = https.createServer(
-  { key: readFileSync(join(pki, 'server.key')), cert: readFileSync(join(pki, 'server.pem')), minVersion: 'TLSv1.3' },
-  async (req, res) => {
-    res.setHeader('strict-transport-security', 'max-age=31536000');
-    try {
-      const url = new URL(req.url ?? '/', 'http://x');
-      if (req.method === 'GET' && url.pathname === '/ca.pem') {
-        // Public by design: the app accepts it only if its SHA-256 matches the enrolment QR.
-        res.writeHead(200, { 'content-type': 'application/x-pem-file', 'cache-control': 'no-store' });
-        return void res.end(caPem);
-      }
-      if (req.method === 'GET' && url.pathname.startsWith('/tiles/')) {
-        const a = String(req.headers.authorization ?? '');
-        authToken(ctx, a.startsWith('Bearer ') ? a.slice(7) : null, req.socket.remoteAddress ?? '');
-        return void (await serveTile(url, res));
-      }
-      if (!(await devRouter.handle(req, res))) send(res, 404, { error: 'not_found' });
-    } catch (e) {
-      if (e instanceof HttpError) send(res, e.status, { error: e.code });
-      else send(res, 500, { error: 'internal' });
+const caPem = !PUBLIC_HTTP && existsSync(join(pki, 'ca.pem')) ? readFileSync(join(pki, 'ca.pem')) : null;
+const deviceHandler = async (req: http.IncomingMessage, res: http.ServerResponse) => {
+  res.setHeader('strict-transport-security', 'max-age=31536000');
+  try {
+    const url = new URL(req.url ?? '/', 'http://x');
+    if (req.method === 'GET' && url.pathname === '/health') {
+      return send(res, 200, { ok: true, mode: PUBLIC_HTTP ? 'public' : 'lan' });
     }
-  },
-);
+    if (req.method === 'GET' && url.pathname === '/ca.pem' && caPem) {
+      // Public by design: the app accepts it only if its SHA-256 matches the enrolment QR.
+      res.writeHead(200, { 'content-type': 'application/x-pem-file', 'cache-control': 'no-store' });
+      return void res.end(caPem);
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/tiles/')) {
+      const a = String(req.headers.authorization ?? '');
+      authToken(ctx, a.startsWith('Bearer ') ? a.slice(7) : null, req.socket.remoteAddress ?? '');
+      return void (await serveTile(url, res));
+    }
+    if (!(await devRouter.handle(req, res))) send(res, 404, { error: 'not_found' });
+  } catch (e) {
+    if (e instanceof HttpError) send(res, e.status, { error: e.code });
+    else send(res, 500, { error: 'internal' });
+  }
+};
+const deviceServer = PUBLIC_HTTP
+  ? http.createServer(deviceHandler)
+  : https.createServer(
+    { key: readFileSync(join(pki, 'server.key')), cert: readFileSync(join(pki, 'server.pem')), minVersion: 'TLSv1.3' },
+    deviceHandler,
+  );
 deviceServer.headersTimeout = 15_000;
 deviceServer.requestTimeout = 120_000;
 
@@ -286,8 +294,12 @@ if (!one(ctx.db, 'SELECT 1 FROM admins LIMIT 1')) {
 setInterval(() => sweep(ctx), 60_000).unref();
 setInterval(() => escalationTick(ctx), 2000).unref();
 
-deviceServer.listen(PORT, '0.0.0.0', () => { if (!QUIET) log('device_plane_listening', { url: info().lanUrl, ca: info().caSha256.slice(0, 16) }); });
-adminServer.listen(ADMIN_PORT, '127.0.0.1', () => { if (!QUIET) log('admin_plane_listening', { url: `http://127.0.0.1:${ADMIN_PORT}` }); });
+deviceServer.listen(PORT, '0.0.0.0', () => {
+  if (!QUIET) log('device_plane_listening', { url: PUBLIC_HTTP ? `http://0.0.0.0:${PORT}` : info().lanUrl, publicHttp: PUBLIC_HTTP, ca: caPem ? info().caSha256.slice(0, 16) : 'system-tls' });
+});
+if (!DISABLE_ADMIN) {
+  adminServer.listen(ADMIN_PORT, '127.0.0.1', () => { if (!QUIET) log('admin_plane_listening', { url: `http://127.0.0.1:${ADMIN_PORT}` }); });
+}
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => {
