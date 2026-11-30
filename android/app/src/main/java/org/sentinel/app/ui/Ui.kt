@@ -109,7 +109,8 @@ fun Enrol() {
     var mode by remember { mutableIntStateOf(0) } // 0 = Create Account (public), 1 = Invite Link (team)
     var name by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
-    var serverUrl by remember { mutableStateOf("https://") }
+    var serverUrl by remember { mutableStateOf(Engine.DEFAULT_RELAY_URL) }
+    var showServer by remember { mutableStateOf(false) }
     var link by remember { mutableStateOf("") }
     val busy by Engine.busy
     val status by Engine.status
@@ -153,11 +154,19 @@ fun Enrol() {
                     if (username.isEmpty()) Text("username", color = Dim, fontSize = 15.sp, fontFamily = Mono)
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            Label("Relay server URL")
-            Spacer(Modifier.height(6.dp))
-            BasicTextField(serverUrl, { serverUrl = it }, singleLine = true, textStyle = TextStyle(color = Ink, fontSize = 14.sp, fontFamily = Mono), cursorBrush = SolidColor(Accent),
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface1).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(14.dp))
+            Spacer(Modifier.height(10.dp))
+            Text(
+                if (showServer) "Hide server settings" else "Custom relay server",
+                color = Dim, fontSize = 12.sp,
+                modifier = Modifier.clickable { showServer = !showServer }.padding(vertical = 4.dp),
+            )
+            if (showServer) {
+                Spacer(Modifier.height(6.dp))
+                Label("Relay server URL")
+                Spacer(Modifier.height(6.dp))
+                BasicTextField(serverUrl, { serverUrl = it }, singleLine = true, textStyle = TextStyle(color = Ink, fontSize = 14.sp, fontFamily = Mono), cursorBrush = SolidColor(Accent),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface1).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(14.dp))
+            }
             Spacer(Modifier.height(8.dp))
             Text("Your encryption keys are generated on this phone and never leave it. Friends find you by @username, Sentinel ID, or QR code.", color = Dim, fontSize = 12.sp, lineHeight = 18.sp)
             Spacer(Modifier.height(20.dp))

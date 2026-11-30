@@ -61,6 +61,7 @@ class ApiException(val code: String, val status: Int) : Exception(code)
  * logcat: this file contains no logging of payloads, tokens or keys.
  */
 object Engine {
+    const val DEFAULT_RELAY_URL = "https://sentinel-relay-cww2.onrender.com"
     private const val LAST_RESORT_KYBER = 0xffffff
     private val JSON = "application/json".toMediaType()
     lateinit var app: Context
@@ -124,10 +125,11 @@ object Engine {
         http = if (ca.isNotEmpty()) pinnedClient(ca) else systemClient()
     }
 
-    /** Standard system-TLS OkHttp client for public HTTPS relays (e.g. Render/Fly/Cloudflare). */
+    /** Standard system-TLS OkHttp client for public HTTPS relays (generous timeout for free-tier cold starts). */
     private fun systemClient(): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(75, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
         .pingInterval(25, TimeUnit.SECONDS)
         .build()
 
